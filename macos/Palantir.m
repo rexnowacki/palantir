@@ -1,5 +1,6 @@
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
+#import "Export.h"
 #import "Spotify.h"
 
 @interface Palantir : NSObject <NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate>
@@ -36,6 +37,8 @@
     WKWebViewConfiguration *configuration = [[WKWebViewConfiguration alloc] init];
     [configuration.userContentController addScriptMessageHandlerWithReply:[[Spotify alloc] initWithPage:self.page]
         contentWorld:WKContentWorld.pageWorld name:@"palantirSpotify"];
+    [configuration.userContentController addScriptMessageHandlerWithReply:[[ChronicleExport alloc] initWithPage:self.page]
+        contentWorld:WKContentWorld.pageWorld name:@"palantirExport"];
     WKWebView *timer = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:configuration];
     self.timerWindow = [self windowForView:timer mini:NO];
     [timer loadFileURL:self.page allowingReadAccessToURL:self.page.URLByDeletingLastPathComponent];

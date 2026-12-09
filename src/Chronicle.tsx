@@ -20,6 +20,15 @@ import {
 import { labels } from './timer'
 import { OrderSigil } from './WizardStatus'
 
+type ExportResult = { status: 'saved' | 'cancelled' | 'error'; message?: string }
+type ExportBridge = { postMessage(payload: { filename: string; content: string }): Promise<ExportResult> }
+
+function getExportBridge(): ExportBridge | undefined {
+  return (window as Window & {
+    webkit?: { messageHandlers?: { palantirExport?: ExportBridge } }
+  }).webkit?.messageHandlers?.palantirExport
+}
+
 type Props = {
   entries: SessionEntry[]
   onClose: () => void
@@ -63,7 +72,9 @@ export function Chronicle({ entries, onClose }: Props) {
   const [selectedBar, setSelectedBar] = useState<BarBucket | null>(null)
   const [selectedHour, setSelectedHour] = useState<HourBucket | null>(null)
   const [showAllLog, setShowAllLog] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const [ioMessage, setIoMessage] = useState('')
+  const [ioError, setIoError] = useState(false)
 
   const profile = useMemo(() => buildWizardProfile(entries, now), [entries, now])
   const heatmap = useMemo(() => buildHeatmap(entries, now), [entries, now])
@@ -89,18 +100,44 @@ export function Chronicle({ entries, onClose }: Props) {
     setSelectedBar(null)
   }, [range])
 
-  function handleExport() {
+  async function handleExport() {
+    if (exporting || entries.length === 0) return
     const json = exportHistoryJson(entries)
+    const filename = `palantir-chronicle-${dayKeyFromDate(new Date())}.json`
+    const bridge = getExportBridge()
+    if (bridge) {
+      setExporting(true)
+      setIoError(false)
+      setIoMessage('')
+      try {
+        const result = await bridge.postMessage({ filename, content: json })
+        if (result?.status === 'saved') {
+          setIoMessage(`Exported ${entries.length} ${entries.length === 1 ? 'session' : 'sessions'}.`)
+        } else if (result?.status === 'cancelled') {
+          setIoMessage('Export cancelled.')
+        } else {
+          setIoError(true)
+          setIoMessage(result?.message || 'Could not export chronicle.')
+        }
+      } catch {
+        setIoError(true)
+        setIoMessage('Could not export chronicle.')
+      } finally {
+        setExporting(false)
+      }
+      return
+    }
     const blob = new Blob([json], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `palantir-chronicle-${dayKeyFromDate(new Date())}.json`
+    a.download = filename
     document.body.appendChild(a)
     a.click()
     a.remove()
-    URL.revokeObjectURL(url)
-    setIoMessage(`Exported ${entries.length} ${entries.length === 1 ? 'session' : 'sessions'}.`)
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    setIoError(false)
+    setIoMessage(`Download started (${entries.length} ${entries.length === 1 ? 'session' : 'sessions'}).`)
   }
 
   function handleImportFile(event: React.ChangeEvent<HTMLInputElement>) {
@@ -111,15 +148,23 @@ export function Chronicle({ entries, onClose }: Props) {
     reader.onload = () => {
       const text = typeof reader.result === 'string' ? reader.result : ''
       const result = mergeImportedHistory(text)
-      if (!result) {
-        setIoMessage('Could not read that chronicle file.')
+      if (!result.ok) {
+        setIoError(true)
+        setIoMessage(result.reason === 'storage'
+          ? 'Could not save imported sessions to local storage.'
+          : 'Could not read that chronicle file.')
       } else if (result.added === 0) {
+        setIoError(false)
         setIoMessage('All entries in that file are already recorded.')
       } else {
+        setIoError(false)
         setIoMessage(`Inscribed ${result.added} new ${result.added === 1 ? 'session' : 'sessions'} (${result.total} total).`)
       }
     }
-    reader.onerror = () => setIoMessage('Could not read that chronicle file.')
+    reader.onerror = () => {
+      setIoError(true)
+      setIoMessage('Could not read that chronicle file.')
+    }
     reader.readAsText(file)
   }
 
@@ -518,7 +563,7 @@ export function Chronicle({ entries, onClose }: Props) {
 
         <footer className="chronicle-footer">
           <div className="chronicle-io">
-            <button type="button" className="restore" onClick={handleExport} disabled={entries.length === 0}>
+            <button type="button" className="restore" onClick={() => { void handleExport() }} disabled={exporting || entries.length === 0}>
               Export JSON
             </button>
             <span className="io-dot" aria-hidden="true">·</span>
@@ -526,7 +571,7 @@ export function Chronicle({ entries, onClose }: Props) {
               Import JSON
             </button>
             <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={handleImportFile} />
-            {ioMessage && <span className="io-status" role="status">{ioMessage}</span>}
+            {ioMessage && <span className={'io-status' + (ioError ? ' error' : '')} role={ioError ? 'alert' : 'status'}>{ioMessage}</span>}
           </div>
           <button type="button" className="save" onClick={onClose}>Close</button>
         </footer>

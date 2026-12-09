@@ -38,7 +38,7 @@ function App() {
   const [pinned, setPinned] = useState<Window | null>(null)
   const [pinning, setPinning] = useState(false)
   const [pinError, setPinError] = useState('')
-  const { session, now, left, update } = useSession(pinned)
+  const { session, now, left, historyError, update } = useSession(pinned)
   const { entries, profile } = useHistory(localDayKey(now))
   const [settings, setSettings] = useState(false)
   const [chronicle, setChronicle] = useState(false)
@@ -54,6 +54,7 @@ function App() {
   const focusReturn = useRef(false)
   const wasSettingsOpen = useRef(false)
   const wasChronicleOpen = useRef(false)
+  const chronicleOrigin = useRef<'wizard' | 'settings'>('wizard')
   const view = useRef<HTMLElement>(null)
 
   useLayoutEffect(() => {
@@ -68,12 +69,20 @@ function App() {
   }, [mini])
 
   useLayoutEffect(() => {
-    if (wasSettingsOpen.current && !settings) view.current?.querySelector<HTMLButtonElement>('.settings-opener button')?.focus()
+    if (wasSettingsOpen.current && !settings && !chronicle) {
+      view.current?.querySelector<HTMLButtonElement>('.settings-opener button')?.focus()
+    }
     wasSettingsOpen.current = settings
-  }, [settings])
+  }, [settings, chronicle])
 
   useLayoutEffect(() => {
-    if (wasChronicleOpen.current && !chronicle) view.current?.querySelector<HTMLButtonElement>('.wizard-bar')?.focus()
+    if (wasChronicleOpen.current && !chronicle) {
+      const target = chronicleOrigin.current === 'wizard'
+        ? view.current?.querySelector<HTMLButtonElement>('.wizard-bar')
+          ?? view.current?.querySelector<HTMLButtonElement>('.settings-opener button')
+        : view.current?.querySelector<HTMLButtonElement>('.settings-opener button')
+      target?.focus()
+    }
     wasChronicleOpen.current = chronicle
   }, [chronicle])
 
@@ -187,10 +196,11 @@ function App() {
                 <span className="switch-view"><IconButton icon="mini-player" label="Open mini-player" onClick={openMini} /></span>
               </div>
               {notice && <p className="transition-note">{notice}</p>}
+              {historyError && <p className="transition-note storage-error" role="alert">{historyError}</p>}
             </section>
             <footer className="dock">
               {showSpotify && <SpotifyRow />}
-              {showRank && <WizardStatus profile={profile} onOpen={() => setChronicle(true)} />}
+              {showRank && <WizardStatus profile={profile} onOpen={() => { chronicleOrigin.current = 'wizard'; setChronicle(true) }} />}
             </footer>
           </div>
         </>}
@@ -199,6 +209,11 @@ function App() {
         <div className="sr-only" role="status" aria-atomic="true">{announcement}</div>{tile}
       </main>, pinned.document.body)}
       {settings && <Settings saved={preferences} onClose={() => setSettings(false)}
+        onOpenChronicle={() => {
+          chronicleOrigin.current = 'settings'
+          setSettings(false)
+          setChronicle(true)
+        }}
         onSave={value => {
           if (value.bell && !preferences.bell) prepareBell()
           update(s => configure(s, value))

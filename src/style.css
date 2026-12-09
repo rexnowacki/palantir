@@ -342,6 +342,7 @@ body:has(.mini-stage) { min-width: 0; }
   font-size: .85rem; line-height: 1.3; text-align: left;
 }
 .transition-note { margin: .55rem 0 0; font-size: clamp(.85rem, 2vw, 1rem); line-height: 1.25; color: var(--muted); }
+.storage-error, .io-status.error { color: var(--gold); }
 .mini-pin {
   position: absolute; z-index: 1; top: 4%; left: 5%;
   min-height: 36px; padding: 0 .4em; border-radius: 7px;

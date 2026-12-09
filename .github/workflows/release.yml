@@ -41,6 +41,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Run tests
+        run: npm test
+
       - name: Build and archive macOS app
         env:
           VERSION: ${{ steps.version.outputs.version }}

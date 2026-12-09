@@ -6,9 +6,10 @@ type Props = {
   saved: Preferences
   onClose: () => void
   onSave: (value: Preferences) => void
+  onOpenChronicle: () => void
 }
 
-export function Settings({ saved, onClose, onSave }: Props) {
+export function Settings({ saved, onClose, onSave, onOpenChronicle }: Props) {
   const ref = useRef<HTMLDialogElement>(null)
   const [draft, setDraft] = useState(saved)
   const [durations, setDurations] = useState(() => modes.map(mode => String(saved[mode])))
@@ -75,6 +76,10 @@ export function Settings({ saved, onClose, onSave }: Props) {
         <label className="setting-row">Show wizard rank
           <input type="checkbox" role="switch" checked={draft.rank} onChange={e => setDraft({ ...draft, rank: e.target.checked })} />
         </label>
+        <div className="setting-row">
+          <span>Chronicle &amp; backup</span>
+          <button type="button" className="restore" onClick={onOpenChronicle}>Open Chronicle</button>
+        </div>
         {spotifyAvailable && <label className="setting-row">Show Spotify
           <input type="checkbox" role="switch" checked={draft.spotify} onChange={e => setDraft({ ...draft, spotify: e.target.checked })} />
         </label>}

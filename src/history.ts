@@ -1,4 +1,4 @@
-import type { Mode } from './timer'
+import type { Mode, TimeSegment } from './timer'
 
 export interface SessionEntry {
   id: string
@@ -7,12 +7,29 @@ export interface SessionEntry {
   endedAt: number
   durationMs: number
   task?: string
+  segments?: TimeSegment[]
 }
+
+export type RecordResult = 'saved' | 'duplicate' | 'error'
+
+export type ImportResult =
+  | { ok: true; added: number; total: number }
+  | { ok: false; reason: 'invalid' | 'storage' }
 
 const HISTORY_KEY = 'palantir.history.v1'
 const HISTORY_EVENT = 'palantir:history'
 const VALID_MODES: readonly Mode[] = ['focus', 'short', 'long']
 const MAX_DURATION_MS = 180 * 60_000
+
+function isValidSegments(raw: unknown): raw is TimeSegment[] {
+  if (!Array.isArray(raw) || raw.length === 0) return false
+  return raw.every(seg =>
+    Array.isArray(seg) && seg.length === 2 &&
+    typeof seg[0] === 'number' && Number.isSafeInteger(seg[0]) &&
+    typeof seg[1] === 'number' && Number.isSafeInteger(seg[1]) &&
+    seg[1] > seg[0],
+  )
+}
 
 function isValidEntry(raw: unknown): raw is SessionEntry {
   if (!raw || typeof raw !== 'object') return false
@@ -24,6 +41,7 @@ function isValidEntry(raw: unknown): raw is SessionEntry {
   if (typeof e.durationMs !== 'number' || !Number.isSafeInteger(e.durationMs) ||
       e.durationMs <= 0 || e.durationMs > MAX_DURATION_MS) return false
   if (e.task !== undefined && typeof e.task !== 'string') return false
+  if (e.segments !== undefined && !isValidSegments(e.segments)) return false
   return true
 }
 
@@ -46,6 +64,7 @@ export function decodeHistory(raw: string | null): SessionEntry[] {
         endedAt: item.endedAt,
         durationMs: item.durationMs,
         ...(task ? { task } : {}),
+        ...(item.segments ? { segments: item.segments.map(([s, e]) => [s, e] as TimeSegment) } : {}),
       })
     }
     valid.sort((a, b) => a.endedAt - b.endedAt)
@@ -63,13 +82,14 @@ export function readHistory(): SessionEntry[] {
   }
 }
 
-function writeHistory(entries: SessionEntry[]) {
+function writeHistory(entries: SessionEntry[]): boolean {
   try {
     localStorage.setItem(HISTORY_KEY, JSON.stringify(entries))
   } catch {
-    /* Storage may be unavailable in restricted contexts. */
+    return false
   }
   window.dispatchEvent(new Event(HISTORY_EVENT))
+  return true
 }
 
 export function makeEntryId(mode: Mode, endedAt: number, durationMs: number) {
@@ -78,40 +98,50 @@ export function makeEntryId(mode: Mode, endedAt: number, durationMs: number) {
 
 export function recordCompletedSession(params: {
   mode: Mode
+  startedAt?: number
   endedAt: number
   durationMs: number
   task?: string
-}): boolean {
+  segments?: TimeSegment[]
+}): RecordResult {
   const durationMs = Math.max(1000, Math.min(MAX_DURATION_MS, Math.round(params.durationMs)))
   const id = makeEntryId(params.mode, params.endedAt, durationMs)
   const existing = readHistory()
-  if (existing.some(e => e.id === id)) return false
+  if (existing.some(e => e.id === id)) return 'duplicate'
   const task = params.task?.trim()
+  const startedAt = typeof params.startedAt === 'number' && Number.isSafeInteger(params.startedAt) &&
+    params.startedAt <= params.endedAt
+    ? params.startedAt
+    : params.endedAt - durationMs
+  const validSegments = params.segments?.filter(([s, e]) =>
+    Number.isSafeInteger(s) && Number.isSafeInteger(e) && e > s,
+  )
+  const hasMultipleSegments = validSegments && validSegments.length > 1
   const entry: SessionEntry = {
     id,
     mode: params.mode,
-    startedAt: params.endedAt - durationMs,
+    startedAt,
     endedAt: params.endedAt,
     durationMs,
     ...(task ? { task } : {}),
+    ...(hasMultipleSegments ? { segments: validSegments.map(([s, e]) => [s, e] as TimeSegment) } : {}),
   }
   const next = [...existing, entry]
   next.sort((a, b) => a.endedAt - b.endedAt)
-  writeHistory(next)
-  return true
+  return writeHistory(next) ? 'saved' : 'error'
 }
 
-export function mergeImportedHistory(raw: string): { added: number; total: number } | null {
+export function mergeImportedHistory(raw: string): ImportResult {
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
   } catch {
-    return null
+    return { ok: false, reason: 'invalid' }
   }
   const list = Array.isArray(parsed) ? parsed : (parsed && typeof parsed === 'object' && Array.isArray((parsed as { entries?: unknown }).entries) ? (parsed as { entries: unknown[] }).entries : null)
-  if (!list) return null
+  if (!list) return { ok: false, reason: 'invalid' }
   const incoming = decodeHistory(JSON.stringify(list))
-  if (list.length > 0 && incoming.length === 0) return null
+  if (list.length > 0 && incoming.length === 0) return { ok: false, reason: 'invalid' }
 
   const existing = readHistory()
   const seen = new Set(existing.map(e => e.id))
@@ -126,9 +156,9 @@ export function mergeImportedHistory(raw: string): { added: number; total: numbe
   }
   if (added > 0) {
     merged.sort((a, b) => a.endedAt - b.endedAt)
-    writeHistory(merged)
+    if (!writeHistory(merged)) return { ok: false, reason: 'storage' }
   }
-  return { added, total: merged.length }
+  return { ok: true, added, total: merged.length }
 }
 
 export function exportHistoryJson(entries: SessionEntry[]): string {

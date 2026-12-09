@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { completedDuration, decode, initialSession, reconcile, remaining, type Session } from './timer'
+import { completedDuration, completedSegments, completedStart, decode, initialSession, reconcile, remaining, type Session } from './timer'
 import { listenForBell, requestBell } from './bell'
-import { recordCompletedSession } from './history'
+import { recordCompletedSession, subscribeHistory } from './history'
 
 const key = 'palantir.session.v1'
 function read() {
@@ -14,6 +14,7 @@ function write(text: string) {
 export function useSession(pinned: Window | null) {
   const [session, setSession] = useState(() => decode(read()) ?? initialSession())
   const [now, setNow] = useState(Date.now)
+  const [historyError, setHistoryError] = useState('')
   const current = useRef(session)
   const lastRead = useRef(read())
 
@@ -32,12 +33,19 @@ export function useSession(pinned: Window | null) {
       lastRead.current = stored
     }
     if (settled !== latest && latest.clock.status === 'running') {
-      recordCompletedSession({
+      const saved = recordCompletedSession({
         mode: latest.mode,
+        startedAt: completedStart(latest),
         endedAt: latest.clock.end,
         durationMs: completedDuration(latest),
         task: latest.task,
+        segments: completedSegments(latest),
       })
+      if (saved === 'error') {
+        setHistoryError('Could not save completed session to local storage.')
+      } else if (saved === 'saved') {
+        setHistoryError('')
+      }
       if (latest.preferences.bell) {
         requestBell(latest.clock.end)
       }
@@ -91,5 +99,7 @@ export function useSession(pinned: Window | null) {
     return () => window.clearTimeout(alarm)
   }, [deadline, session.preferences.bell])
 
-  return { session, now, left: remaining(session, now), update }
+  useEffect(() => subscribeHistory(() => setHistoryError('')), [])
+
+  return { session, now, left: remaining(session, now), historyError, update }
 }

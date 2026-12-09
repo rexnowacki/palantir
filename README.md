@@ -38,7 +38,7 @@ When a session ends, a bronze bell tolls and your completed time is inscribed in
 - When run in the browser via `npm run dev`, supports Document Picture-in-Picture pinning (`Keep on top`).
 
 ### The Chronicle & Wizard Orders
-Every completed session is saved locally and visualized inside **The Chronicle** — click your rank bar at the bottom of the timer to open it:
+Every completed session is saved locally and visualized inside **The Chronicle** — click your rank bar at the bottom of the timer (or open **Settings → Chronicle & backup** if you hide the wizard rank):
 
 - **Year of the Seeing Stone** — A 52-week focus activity heatmap.
 - **Hours & Rest** — Stacked focus vs. break bar charts across `7D`, `30D`, `1Y`, and `All`.
@@ -119,7 +119,7 @@ xattr -dr com.apple.quarantine /Applications/palantir.app
 
 ## Privacy & Local Storage
 
-`palantir` keeps everything on your machine: your active timer state, preferences, and full Chronicle history are stored locally in the app's WebKit data store (`~/Library/WebKit/local.palantir.timer`). There are no accounts, no analytics, and no telemetry. Use **Export JSON** inside *The Chronicle* whenever you want a backup.
+`palantir` keeps your active timer state, preferences, and full Chronicle history locally on your machine in the app's WebKit data store (`~/Library/WebKit/local.palantir.timer`). There are no accounts, no analytics, and no telemetry. If you turn on **Show Spotify**, the app loads the current track's album cover image over HTTPS from Spotify's image servers. Use **Export JSON** inside *The Chronicle* whenever you want a backup.
 
 ---
 
@@ -130,6 +130,7 @@ Requires Node.js (22+ recommended) and Xcode Command Line Tools (`clang`) to pac
 ```zsh
 npm install
 npm run dev        # run the web UI locally in your browser
+npm test           # run unit tests
 npm run build      # type-check and build the static web bundle
 npm run build:mac  # compile universal Cocoa/WebKit wrapper and build palantir.app
 npm run dist:mac   # build palantir.app and archive dist-mac/palantir.zip

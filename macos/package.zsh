@@ -7,7 +7,8 @@ mkdir -p "$contents/MacOS" "$contents/Resources/site"
 build_dir=$(mktemp -d)
 trap 'rm -rf "$build_dir"' EXIT
 xcrun clang -fobjc-arc -arch arm64 -arch x86_64 -mmacosx-version-min=13.0 \
-  -framework Cocoa -framework WebKit "$root/macos/Palantir.m" "$root/macos/Spotify.m" -o "$build_dir/PalantirTimer"
+  -framework Cocoa -framework WebKit -framework UniformTypeIdentifiers \
+  "$root/macos/Palantir.m" "$root/macos/Spotify.m" "$root/macos/Export.m" -o "$build_dir/PalantirTimer"
 install -m 755 "$build_dir/PalantirTimer" "$contents/MacOS/PalantirTimer"
 install -m 755 "$root/macos/launcher" "$contents/Resources/launcher"
 ln -sfn ../Resources/launcher "$contents/MacOS/palantir"

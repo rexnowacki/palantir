@@ -21,9 +21,11 @@ export const defaults: Preferences = {
   autoBreak: false, autoFocus: false, bell: true, spotify: false, rank: true, theme: 'system', artwork: 'orb',
 }
 
+export type TimeSegment = [start: number, end: number]
+
 type Clock =
-  | { status: 'running'; end: number; duration?: number }
-  | { status: 'paused' | 'ready'; remaining: number; duration?: number }
+  | { status: 'running'; end: number; duration?: number; startedAt?: number; segmentStart?: number; segments?: TimeSegment[] }
+  | { status: 'paused' | 'ready'; remaining: number; duration?: number; startedAt?: number; segments?: TimeSegment[] }
 
 export interface Session {
   version: 2
@@ -44,6 +46,20 @@ export function completedDuration(session: Session): number {
   return session.clock.duration ?? session.preferences[session.mode] * 60_000
 }
 
+export function completedStart(session: Session): number {
+  if (session.clock.startedAt !== undefined) return session.clock.startedAt
+  if (session.clock.status === 'running') return session.clock.end - completedDuration(session)
+  return 0
+}
+
+export function completedSegments(session: Session): TimeSegment[] {
+  if (session.clock.status !== 'running') return session.clock.segments ? [...session.clock.segments] : []
+  const segments: TimeSegment[] = session.clock.segments ? [...session.clock.segments] : []
+  const segStart = session.clock.segmentStart ?? (session.clock.end - completedDuration(session))
+  if (session.clock.end > segStart) segments.push([segStart, session.clock.end])
+  return segments
+}
+
 export function initialSession(): Session {
   return { version: 2, mode: 'focus', clock: ready('focus', defaults), completed: 0, task: '', preferences: { ...defaults } }
 }
@@ -60,9 +76,21 @@ export function selectMode(session: Session, mode: Mode): Session {
 export function toggle(session: Session, now: number): Session {
   const left = remaining(session, now)
   const duration = completedDuration(session)
-  const clock: Clock = session.clock.status === 'running'
-    ? { status: 'paused', remaining: left, duration }
-    : { status: 'running', end: now + left, duration }
+  let clock: Clock
+  if (session.clock.status === 'running') {
+    const segStart = session.clock.segmentStart ?? (session.clock.end - Math.max(0, duration - left))
+    const segEnd = Math.min(now, session.clock.end)
+    const prevSegments = session.clock.segments ?? []
+    const segments: TimeSegment[] = segEnd > segStart ? [...prevSegments, [segStart, segEnd]] : [...prevSegments]
+    const startedAt = session.clock.startedAt ?? segStart
+    clock = { status: 'paused', remaining: left, duration, startedAt, ...(segments.length ? { segments } : {}) }
+  } else if (session.clock.status === 'paused') {
+    const startedAt = session.clock.startedAt ?? now
+    const segments = session.clock.segments
+    clock = { status: 'running', end: now + left, duration, startedAt, segmentStart: now, ...(segments?.length ? { segments } : {}) }
+  } else {
+    clock = { status: 'running', end: now + left, duration, startedAt: now, segmentStart: now }
+  }
   return { ...session, transition: undefined, clock }
 }
 
@@ -78,7 +106,13 @@ export function reconcile(session: Session, now: number): Session {
   const nextDuration = prefs[mode] * 60_000
   // A late wake-up settles one deadline. It never synthesizes unattended sessions.
   if (auto && now - session.clock.end < nextDuration) {
-    next.clock = { status: 'running', end: session.clock.end + nextDuration, duration: nextDuration }
+    next.clock = {
+      status: 'running',
+      end: session.clock.end + nextDuration,
+      duration: nextDuration,
+      startedAt: session.clock.end,
+      segmentStart: session.clock.end,
+    }
   }
   return next
 }
@@ -118,6 +152,22 @@ export function decode(raw: string | null): Session | null {
     if (c.status === 'running' ? !Number.isSafeInteger(c.end) :
         !['paused', 'ready'].includes(c.status) || !inRange(c.remaining, 0, Number.MAX_SAFE_INTEGER)) return null
     if (c.duration !== undefined && !inRange(c.duration, 1, 180 * 60_000)) delete c.duration
+    if (c.startedAt !== undefined && !Number.isSafeInteger(c.startedAt)) delete c.startedAt
+    if (c.segmentStart !== undefined && (c.status !== 'running' || !Number.isSafeInteger(c.segmentStart))) delete c.segmentStart
+    if (c.segments !== undefined) {
+      if (Array.isArray(c.segments)) {
+        const validSegments = c.segments.filter((seg: unknown): seg is TimeSegment =>
+          Array.isArray(seg) && seg.length === 2 &&
+          typeof seg[0] === 'number' && Number.isSafeInteger(seg[0]) &&
+          typeof seg[1] === 'number' && Number.isSafeInteger(seg[1]) &&
+          seg[1] > seg[0],
+        )
+        if (validSegments.length > 0) c.segments = validSegments
+        else delete c.segments
+      } else {
+        delete c.segments
+      }
+    }
     const transition = s.transition
     if (transition && (!modes.includes(transition.from) || !Number.isSafeInteger(transition.at) ||
         !inRange(transition.minutes, 1, 180))) delete s.transition

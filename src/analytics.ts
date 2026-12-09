@@ -269,9 +269,26 @@ export function buildHourlyRhythm(entries: SessionEntry[]): HourBucket[] {
   const hours: HourBucket[] = Array.from({ length: 24 }, (_, hour) => ({ hour, focusMs: 0, focusCount: 0 }))
   for (const e of entries) {
     if (e.mode !== 'focus') continue
-    const h = new Date(e.startedAt).getHours()
-    hours[h].focusMs += e.durationMs
-    hours[h].focusCount++
+    const spans: readonly [number, number][] = e.segments?.length
+      ? e.segments
+      : [[e.startedAt, e.startedAt + e.durationMs]]
+    const touchedHours = new Set<number>()
+    for (const [start, end] of spans) {
+      let cursor = start
+      while (cursor < end) {
+        const d = new Date(cursor)
+        const h = d.getHours()
+        const nextHour = new Date(d.getFullYear(), d.getMonth(), d.getDate(), h + 1, 0, 0, 0).getTime()
+        const sliceEnd = nextHour > cursor ? Math.min(end, nextHour) : end
+        if (sliceEnd <= cursor) break
+        hours[h].focusMs += sliceEnd - cursor
+        touchedHours.add(h)
+        cursor = sliceEnd
+      }
+    }
+    for (const h of touchedHours) {
+      hours[h].focusCount++
+    }
   }
   return hours
 }
