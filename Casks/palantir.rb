@@ -1,6 +1,6 @@
 cask "palantir" do
-  version "1.0.1"
-  sha256 "4fd136f0a818da20384cbb38f03d5dd079fa741ee3dbcf5b13da00a346d20764"
+  version "1.0.2"
+  sha256 "249ea54181c3cbe0c5121ac98012970556e62de5ffb9455f59f8956c13418b46"
 
   url "https://github.com/rexnowacki/palantir/releases/download/v#{version}/palantir.zip"
   name "palantir"
