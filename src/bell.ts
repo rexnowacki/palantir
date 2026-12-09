@@ -8,8 +8,17 @@ let context: AudioContext | undefined
 let recording: Promise<AudioBuffer> | undefined
 let lastPlayed: number | undefined
 
+type BellPayload = { end: number; sound: boolean; title?: string; body?: string }
+type BellBridge = { postMessage(payload: BellPayload): Promise<{ played?: boolean; duplicate?: boolean }> }
+
+function getBellBridge(): BellBridge | undefined {
+  return (window as Window & {
+    webkit?: { messageHandlers?: { palantirBell?: BellBridge } }
+  }).webkit?.messageHandlers?.palantirBell
+}
+
 export function prepareBell() {
-  if (typeof AudioContext === 'undefined') return
+  if (getBellBridge() || typeof AudioContext === 'undefined') return
   context ??= new AudioContext()
   if (context.state !== 'running') void context.resume().catch(() => {})
   if (!recording) {
@@ -46,13 +55,30 @@ async function playOnce(end: number) {
   else play()
 }
 
-export function requestBell(end: number) {
+export function requestBell(end: number, options?: { sound?: boolean; title?: string; body?: string }) {
   if (!recent(end)) return
+  const sound = options?.sound ?? true
+  const bridge = getBellBridge()
+  if (bridge) {
+    if (lastPlayed === end) return
+    lastPlayed = end
+    void bridge.postMessage({
+      end,
+      sound,
+      title: options?.title ?? 'palantir',
+      body: options?.body ?? '',
+    }).catch(() => {
+      if (sound) void playOnce(end).catch(() => {})
+    })
+    return
+  }
+  if (!sound) return
   try { localStorage.setItem(requestKey, String(end)) } catch { /* Play locally. */ }
   void playOnce(end).catch(() => {})
 }
 
 export function listenForBell() {
+  if (getBellBridge()) return () => {}
   function receive(event: StorageEvent) {
     if (event.key === requestKey && event.newValue) void playOnce(Number(event.newValue)).catch(() => {})
   }

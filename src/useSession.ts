@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { completedDuration, completedSegments, completedStart, decode, initialSession, reconcile, remaining, type Session } from './timer'
+import { completedDuration, completedSegments, completedStart, decode, initialSession, labels, reconcile, remaining, transitionMessage, type Session } from './timer'
 import { listenForBell, requestBell } from './bell'
 import { recordCompletedSession, subscribeHistory } from './history'
+
+type StatusPayload = { status: string; mode: string; label: string; end: number; remaining: number; task: string }
+type StatusBridge = { postMessage(payload: StatusPayload): void }
+
+function getStatusBridge(): StatusBridge | undefined {
+  return (window as Window & {
+    webkit?: { messageHandlers?: { palantirStatus?: StatusBridge } }
+  }).webkit?.messageHandlers?.palantirStatus
+}
 
 const key = 'palantir.session.v1'
 function read() {
@@ -39,6 +48,7 @@ export function useSession(pinned: Window | null) {
         endedAt: latest.clock.end,
         durationMs: completedDuration(latest),
         task: latest.task,
+        tag: latest.mode === 'focus' ? latest.tag : undefined,
         segments: completedSegments(latest),
       })
       if (saved === 'error') {
@@ -46,9 +56,11 @@ export function useSession(pinned: Window | null) {
       } else if (saved === 'saved') {
         setHistoryError('')
       }
-      if (latest.preferences.bell) {
-        requestBell(latest.clock.end)
-      }
+      requestBell(latest.clock.end, {
+        sound: latest.preferences.bell,
+        title: 'palantir',
+        body: transitionMessage(settled),
+      })
     }
     current.current = next
     setSession(next)
@@ -93,13 +105,27 @@ export function useSession(pinned: Window | null) {
       if (!document.hidden) return
       const latest = decode(read()) ?? current.current
       if (latest.preferences.bell && latest.clock.status === 'running' && latest.clock.end === deadline) {
-        requestBell(deadline)
+        const settled = reconcile(latest, deadline)
+        requestBell(deadline, { sound: true, title: 'palantir', body: transitionMessage(settled) })
       }
     }, Math.max(0, deadline - Date.now()))
     return () => window.clearTimeout(alarm)
   }, [deadline, session.preferences.bell])
 
   useEffect(() => subscribeHistory(() => setHistoryError('')), [])
+
+  useEffect(() => {
+    const bridge = getStatusBridge()
+    if (!bridge) return
+    bridge.postMessage({
+      status: session.clock.status,
+      mode: session.mode,
+      label: labels[session.mode],
+      end: session.clock.status === 'running' ? session.clock.end : 0,
+      remaining: session.clock.status === 'running' ? Math.max(0, session.clock.end - Date.now()) : session.clock.remaining,
+      task: session.task.trim(),
+    })
+  }, [session.clock, session.mode, session.task])
 
   return { session, now, left: remaining(session, now), historyError, update }
 }

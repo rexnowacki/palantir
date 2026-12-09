@@ -44,6 +44,14 @@ export interface HourBucket {
   focusCount: number
 }
 
+export interface TagAggregate {
+  tag: string
+  focusMs: number
+  focusCount: number
+  share: number
+  untagged?: boolean
+}
+
 const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const DAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
@@ -291,6 +299,33 @@ export function buildHourlyRhythm(entries: SessionEntry[]): HourBucket[] {
     }
   }
   return hours
+}
+
+export function buildTagBreakdown(entries: SessionEntry[]): TagAggregate[] {
+  const map = new Map<string, { tag: string; focusMs: number; focusCount: number; untagged?: boolean }>()
+  let totalFocusMs = 0
+  let hasTagged = false
+  for (const e of entries) {
+    if (e.mode !== 'focus') continue
+    totalFocusMs += e.durationMs
+    const clean = e.tag?.trim()
+    if (clean) hasTagged = true
+    const key = clean ? clean.toLowerCase() : '__untagged__'
+    let agg = map.get(key)
+    if (!agg) {
+      agg = { tag: clean || 'Untagged', focusMs: 0, focusCount: 0, ...(clean ? {} : { untagged: true }) }
+      map.set(key, agg)
+    }
+    agg.focusMs += e.durationMs
+    agg.focusCount++
+  }
+  if (!hasTagged || totalFocusMs <= 0) return []
+  return Array.from(map.values())
+    .sort((a, b) => {
+      if (Boolean(a.untagged) !== Boolean(b.untagged)) return a.untagged ? 1 : -1
+      return b.focusMs - a.focusMs
+    })
+    .map(item => ({ ...item, share: item.focusMs / totalFocusMs }))
 }
 
 export function formatDayDate(date: Date): string {

@@ -31,8 +31,9 @@ When a session ends, a bronze bell tolls and your completed time is inscribed in
 
 ### Focus Cycles & Bronze Bell
 - **Three modes** — *Focus*, *Short break*, and *Long break* (defaults: 25 / 5 / 15 min across a 4-session cycle; customizable from 1–180 minutes and 1–12 sessions per long break).
-- **Task prompt** — Jot down *"What do you want to focus on?"* so every completed session is labeled in your Chronicle.
-- **Bronze bell** — A gentle sampled bell rings cleanly when a watch ends, even if the window is hidden or tucked in the background.
+- **Task prompt & custom tags** — Jot down *"What do you want to focus on?"* and pick from customizable task tags (editable in Settings) so every completed session is labeled and grouped in your Chronicle.
+- **Native bronze bell & notifications** — A gentle sampled bell rings natively via macOS audio (with optional notification alerts) when a watch ends, even if the window is hidden in the menu bar.
+- **Menu bar timer & keyboard shortcuts** — Follow the live countdown directly in the macOS menu bar (closing the main window hides it cleanly without interrupting a watch), and control the timer with `Space`, `R`, `1`/`2`/`3`, `M`, `⌘,`, and `⌘L`.
 - **Sleep-safe clock** — Tracks deadlines rather than blind ticks, so waking your Mac reconciles cleanly without inventing unattended sessions.
 - **Optional auto-start** — Choose whether breaks or focus sessions begin automatically or wait for your hand.
 
@@ -48,7 +49,7 @@ Every completed session is saved locally and visualized inside **The Chronicle**
 - **Hours & Rest** — Stacked focus vs. break bar charts across `7D`, `30D`, `1Y`, and `All`.
 - **Watches of the Day** — A 24-hour rhythm chart from Midnight through Dawn, Noon, and Dusk showing your peak hours.
 - **Unbroken Watch & Daily Measure** — Today's focus, current and longest day streaks, 30-day active daily average, and rest ratio.
-- **Recent Entries & JSON Portability** — Browse your session ledger, and **Export / Import JSON** anytime to back up or merge your history across machines.
+- **Focus by Tag & Recent Entries** — Break down focus hours by custom tag, click any tag to filter your session ledger, and **Export / Import JSON** natively via macOS Save/Open panels anytime to back up or merge your history across machines.
 
 As your focus hours accumulate, you gain levels and ascend through the **Orders of the Istari**:
 

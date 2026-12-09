@@ -2,6 +2,8 @@ export const modes = ['focus', 'short', 'long'] as const
 export type Mode = typeof modes[number]
 export const labels = { focus: 'Focus', short: 'Short break', long: 'Long break' }
 
+export const defaultTags: readonly string[] = ['Deep work', 'Writing', 'Coding', 'Reading', 'Study']
+
 export interface Preferences {
   focus: number
   short: number
@@ -14,11 +16,34 @@ export interface Preferences {
   rank: boolean
   theme: 'system' | 'dark' | 'light'
   artwork: 'orb' | 'staff'
+  tags: string[]
 }
 
 export const defaults: Preferences = {
   focus: 25, short: 5, long: 15, interval: 4,
   autoBreak: false, autoFocus: false, bell: true, spotify: false, rank: true, theme: 'system', artwork: 'orb',
+  tags: [...defaultTags],
+}
+
+export function normalizeTag(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ').slice(0, 28)
+}
+
+export function sanitizeTags(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [...defaultTags]
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const clean = normalizeTag(item)
+    if (!clean) continue
+    const key = clean.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(clean)
+    if (result.length >= 16) break
+  }
+  return result
 }
 
 export type TimeSegment = [start: number, end: number]
@@ -34,6 +59,7 @@ export interface Session {
   transition?: { from: Mode; at: number; minutes: number }
   completed: number
   task: string
+  tag: string
   preferences: Preferences
 }
 
@@ -61,7 +87,15 @@ export function completedSegments(session: Session): TimeSegment[] {
 }
 
 export function initialSession(): Session {
-  return { version: 2, mode: 'focus', clock: ready('focus', defaults), completed: 0, task: '', preferences: { ...defaults } }
+  return {
+    version: 2,
+    mode: 'focus',
+    clock: ready('focus', defaults),
+    completed: 0,
+    task: '',
+    tag: '',
+    preferences: { ...defaults, tags: [...defaults.tags] },
+  }
 }
 
 export function remaining(session: Session, now: number) {
@@ -118,9 +152,12 @@ export function reconcile(session: Session, now: number): Session {
 }
 
 export function configure(session: Session, preferences: Preferences): Session {
+  const tags = sanitizeTags(preferences.tags)
+  const nextPrefs = { ...preferences, tags }
+  const tag = session.tag && tags.includes(session.tag) ? session.tag : ''
   return {
-    ...session, preferences, completed: Math.min(session.completed, preferences.interval),
-    clock: session.clock.status === 'ready' ? ready(session.mode, preferences) : session.clock,
+    ...session, tag, preferences: nextPrefs, completed: Math.min(session.completed, nextPrefs.interval),
+    clock: session.clock.status === 'ready' ? ready(session.mode, nextPrefs) : session.clock,
   }
 }
 
@@ -148,6 +185,12 @@ export function decode(raw: string | null): Session | null {
     if (typeof p.spotify !== 'boolean') return null
     if (p.rank === undefined) p.rank = defaults.rank
     if (typeof p.rank !== 'boolean') return null
+    if (p.tags === undefined) p.tags = [...defaultTags]
+    else if (!Array.isArray(p.tags)) return null
+    else p.tags = sanitizeTags(p.tags)
+    if (s.tag === undefined) s.tag = ''
+    if (typeof s.tag !== 'string') return null
+    s.tag = normalizeTag(s.tag)
     const c = s.clock
     if (c.status === 'running' ? !Number.isSafeInteger(c.end) :
         !['paused', 'ready'].includes(c.status) || !inRange(c.remaining, 0, Number.MAX_SAFE_INTEGER)) return null

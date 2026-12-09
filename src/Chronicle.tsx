@@ -3,6 +3,7 @@ import {
   buildBarBuckets,
   buildHeatmap,
   buildHourlyRhythm,
+  buildTagBreakdown,
   formatDayDate,
   formatEntryTimestamp,
   type BarBucket,
@@ -71,6 +72,7 @@ export function Chronicle({ entries, onClose }: Props) {
   const [selectedDay, setSelectedDay] = useState<HeatmapCell | null>(null)
   const [selectedBar, setSelectedBar] = useState<BarBucket | null>(null)
   const [selectedHour, setSelectedHour] = useState<HourBucket | null>(null)
+  const [selectedTag, setSelectedTag] = useState<string | null>(null)
   const [showAllLog, setShowAllLog] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [ioMessage, setIoMessage] = useState('')
@@ -80,6 +82,7 @@ export function Chronicle({ entries, onClose }: Props) {
   const heatmap = useMemo(() => buildHeatmap(entries, now), [entries, now])
   const bars = useMemo(() => buildBarBuckets(entries, range, now), [entries, range, now])
   const hours = useMemo(() => buildHourlyRhythm(entries), [entries])
+  const tagBreakdown = useMemo(() => buildTagBreakdown(entries), [entries])
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current!
@@ -198,8 +201,13 @@ export function Chronicle({ entries, onClose }: Props) {
   const maxHourMs = Math.max(...hours.map(h => h.focusMs), 1)
   const peakHour = hours.reduce((best, h) => (h.focusMs > best.focusMs ? h : best), hours[0])
 
-  // Recent entries (newest first)
-  const recentAll = useMemo(() => [...entries].reverse(), [entries])
+  // Recent entries (newest first, optionally filtered by tag)
+  const recentAll = useMemo(() => {
+    const rev = [...entries].reverse()
+    if (!selectedTag) return rev
+    if (selectedTag === '__untagged__') return rev.filter(e => e.mode === 'focus' && !e.tag)
+    return rev.filter(e => e.tag?.toLowerCase() === selectedTag.toLowerCase())
+  }, [entries, selectedTag])
   const visibleLog = showAllLog ? recentAll : recentAll.slice(0, 12)
 
   // Heatmap SVG sizing
@@ -530,11 +538,51 @@ export function Chronicle({ entries, onClose }: Props) {
           </div>
         </section>
 
+        {/* Focus by Tag */}
+        {tagBreakdown.length > 0 && (
+          <section className="chronicle-section" aria-label="Focus by tag">
+            <div className="section-head">
+              <h3>Focus by Tag</h3>
+              <span className="section-readout">
+                {selectedTag
+                  ? <>Filtered: <strong>{selectedTag === '__untagged__' ? 'Untagged' : selectedTag}</strong> · <button type="button" className="tag-clear-filter" onClick={() => setSelectedTag(null)}>Show all</button></>
+                  : 'Click a tag to filter entries'}
+              </span>
+            </div>
+            <ul className="tag-breakdown">
+              {tagBreakdown.map(item => {
+                const key = item.untagged ? '__untagged__' : item.tag
+                const active = selectedTag === key
+                return (
+                  <li key={key}>
+                    <button
+                      type="button"
+                      className={'tag-bar-row' + (active ? ' active' : '') + (item.untagged ? ' untagged' : '')}
+                      aria-pressed={active}
+                      onClick={() => setSelectedTag(prev => prev === key ? null : key)}
+                    >
+                      <span className="tag-bar-meta">
+                        <span className="tag-bar-name">{item.tag}</span>
+                        <span className="tag-bar-val">{formatDurationCompact(item.focusMs)} · {Math.round(item.share * 100)}%</span>
+                      </span>
+                      <span className="tag-bar-track" aria-hidden="true">
+                        <span className="tag-bar-fill" style={{ width: Math.max(2, Math.round(item.share * 1000) / 10) + '%' }} />
+                      </span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          </section>
+        )}
+
         {/* Recent Ledger */}
         <section className="chronicle-section" aria-label="Recent sessions">
           <div className="section-head">
             <h3>Recent Entries</h3>
-            <span className="section-readout">{entries.length} total logged</span>
+            <span className="section-readout">
+              {selectedTag ? `${recentAll.length} matching` : `${entries.length} total logged`}
+            </span>
           </div>
           {recentAll.length === 0 ? (
             <p className="ledger-empty">The seeing stone is still. Complete a focus session to inscribe your first entry.</p>
@@ -545,6 +593,7 @@ export function Chronicle({ entries, onClose }: Props) {
                   <li key={entry.id} className="ledger-row">
                     <span className={'ledger-mode ' + entry.mode}>{labels[entry.mode]}</span>
                     <span className="ledger-task" title={entry.task || undefined}>
+                      {entry.tag && <span className="ledger-tag">{entry.tag}</span>}
                       {entry.task || <span className="ledger-unmarked">{entry.mode === 'focus' ? 'Unmarked study' : 'Quiet rest'}</span>}
                     </span>
                     <span className="ledger-dur">{formatDurationCompact(entry.durationMs)}</span>

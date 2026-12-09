@@ -6,9 +6,11 @@ import {
   completedStart,
   configure,
   decode,
+  defaultTags,
   initialSession,
   reconcile,
   remaining,
+  sanitizeTags,
   toggle,
 } from '../src/timer'
 import {
@@ -17,7 +19,7 @@ import {
   readHistory,
   recordCompletedSession,
 } from '../src/history'
-import { buildHourlyRhythm } from '../src/analytics'
+import { buildHourlyRhythm, buildTagBreakdown } from '../src/analytics'
 import { buildWizardProfile } from '../src/lore'
 
 const store = new Map<string, string>()
@@ -228,5 +230,45 @@ describe('paused session analytics and dawn epithet', () => {
 
     const profile = buildWizardProfile(readHistory(), day(9, 12, 0))
     assert.equal(profile.epithet?.id, 'dawn')
+  })
+})
+
+describe('customizable task tags', () => {
+  it('sanitizes tags, defaults legacy saves, and clears removed active tags', () => {
+    assert.deepEqual(sanitizeTags(['  Writing ', 'writing', '', 'Deep   work']), ['Writing', 'Deep work'])
+
+    const legacy = JSON.parse(JSON.stringify(initialSession()))
+    delete legacy.tag
+    delete legacy.preferences.tags
+    const decoded = decode(JSON.stringify(legacy))
+    assert.ok(decoded)
+    assert.equal(decoded.tag, '')
+    assert.deepEqual(decoded.preferences.tags, [...defaultTags])
+
+    let s = { ...initialSession(), tag: 'Writing' }
+    s = configure(s, { ...s.preferences, tags: ['Coding', 'Design'] })
+    assert.equal(s.tag, '')
+    assert.deepEqual(s.preferences.tags, ['Coding', 'Design'])
+  })
+
+  it('persists tags across export/import and builds focus breakdown', () => {
+    const base = 1_700_000_000_000
+    recordCompletedSession({ mode: 'focus', endedAt: base, durationMs: 30 * 60_000, task: 'Spec', tag: 'Writing' })
+    recordCompletedSession({ mode: 'focus', endedAt: base + 3_600_000, durationMs: 60 * 60_000, task: 'API', tag: 'Coding' })
+    recordCompletedSession({ mode: 'focus', endedAt: base + 7_200_000, durationMs: 10 * 60_000, task: 'Inbox' })
+
+    const exported = exportHistoryJson(readHistory())
+    store.clear()
+    assert.deepEqual(mergeImportedHistory(exported), { ok: true, added: 3, total: 3 })
+
+    const breakdown = buildTagBreakdown(readHistory())
+    assert.equal(breakdown.length, 3)
+    assert.equal(breakdown[0].tag, 'Coding')
+    assert.equal(breakdown[0].focusMs, 60 * 60_000)
+    assert.equal(breakdown[1].tag, 'Writing')
+    assert.equal(breakdown[1].focusMs, 30 * 60_000)
+    assert.equal(breakdown[2].tag, 'Untagged')
+    assert.equal(breakdown[2].untagged, true)
+    assert.equal(Math.round(breakdown[0].share * 100), 60)
   })
 })

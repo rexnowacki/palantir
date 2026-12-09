@@ -56,6 +56,7 @@ function App() {
   const wasChronicleOpen = useRef(false)
   const chronicleOrigin = useRef<'wizard' | 'settings'>('wizard')
   const view = useRef<HTMLElement>(null)
+  const promptRef = useRef<HTMLInputElement>(null)
 
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = preferences.theme
@@ -140,6 +141,81 @@ function App() {
     focusReturn.current = true
     setMini(false)
   }
+  const openMiniRef = useRef<() => void>(() => {})
+  openMiniRef.current = openMini
+
+  useEffect(() => {
+    const win = window as Window & { __palantirCommand?: (cmd: string) => void }
+    win.__palantirCommand = (cmd: string) => {
+      if (cmd === 'reconcile') update()
+      else if (cmd === 'toggle') update((s, t) => toggle(s, t))
+      else if (cmd === 'reset') update(s => selectMode(s, s.mode))
+      else if (cmd === 'mode:focus') update(s => s.mode === 'focus' ? s : selectMode(s, 'focus'))
+      else if (cmd === 'mode:short') update(s => s.mode === 'short' ? s : selectMode(s, 'short'))
+      else if (cmd === 'mode:long') update(s => s.mode === 'long' ? s : selectMode(s, 'long'))
+      else if (cmd === 'settings') { setChronicle(false); setSettings(true) }
+      else if (cmd === 'chronicle') {
+        chronicleOrigin.current = showRank ? 'wizard' : 'settings'
+        setSettings(false)
+        setChronicle(true)
+      } else if (cmd === 'mini') openMiniRef.current()
+    }
+    return () => { delete win.__palantirCommand }
+  }, [update, showRank])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      const typing = Boolean(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable))
+      const mod = event.metaKey || event.ctrlKey
+
+      if (mod && !event.altKey) {
+        const key = event.key.toLowerCase()
+        if (key === ',') {
+          event.preventDefault()
+          setChronicle(false)
+          setSettings(true)
+          return
+        }
+        if (key === 'l' && !typing) {
+          event.preventDefault()
+          chronicleOrigin.current = showRank ? 'wizard' : 'settings'
+          setSettings(false)
+          setChronicle(true)
+          return
+        }
+        return
+      }
+
+      if (typing || settings || chronicle || event.altKey || event.ctrlKey || event.metaKey) return
+
+      if (event.code === 'Space' && (!target || (target.tagName !== 'BUTTON' && target.tagName !== 'A'))) {
+        event.preventDefault()
+        update((s, t) => toggle(s, t))
+      } else if (!event.shiftKey) {
+        const key = event.key.toLowerCase()
+        if (key === 'r') {
+          event.preventDefault()
+          update(s => selectMode(s, s.mode))
+        } else if (key === '1') {
+          event.preventDefault()
+          update(s => s.mode === 'focus' ? s : selectMode(s, 'focus'))
+        } else if (key === '2') {
+          event.preventDefault()
+          update(s => s.mode === 'short' ? s : selectMode(s, 'short'))
+        } else if (key === '3') {
+          event.preventDefault()
+          update(s => s.mode === 'long' ? s : selectMode(s, 'long'))
+        } else if (key === 'm' && !mini) {
+          event.preventDefault()
+          openMiniRef.current()
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [update, settings, chronicle, mini, showRank])
+
   const playLabel = (running ? 'Pause ' : clock.status === 'paused' ? 'Resume ' : 'Start ') + labels[mode].toLowerCase()
   const play = <IconButton icon={running ? 'pause' : 'play'} label={playLabel}
     text={clock.status === 'ready' && mode !== 'focus' ? playLabel : undefined}
@@ -179,9 +255,38 @@ function App() {
               <p className="quote">All we have to decide is what to do with the time that is given us.</p>
             </header>
             <section className="workspace" aria-label="Study timer">
-              <input className="focus-prompt" aria-label="What do you want to focus on?" placeholder="What do you want to focus on?"
-                value={session.task} onChange={e => { const task = e.target.value; update(s => ({ ...s, task })) }}
-                onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }} />
+              <div className={'focus-prompt-wrap' + (session.task ? ' filled' : '')}>
+                <svg className="focus-prompt-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M11.6 2.1a1.5 1.5 0 0 1 2.1 2.1l-7.7 7.7-3.1.9.9-3.1 7.8-7.6Z" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                <input ref={promptRef} className="focus-prompt" aria-label="What do you want to focus on?" placeholder="What do you want to focus on?"
+                  value={session.task} onChange={e => { const task = e.target.value; update(s => ({ ...s, task })) }}
+                  onKeyDown={e => { if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur() }} />
+                {session.task && (
+                  <button type="button" className="focus-prompt-clear" aria-label="Clear focus intention"
+                    onClick={() => { update(s => ({ ...s, task: '' })); promptRef.current?.focus() }}>×</button>
+                )}
+              </div>
+              {preferences.tags.length > 0 && (
+                <div className="tag-strip" role="group" aria-label="Task tag">
+                  {preferences.tags.map(tag => {
+                    const active = session.tag === tag
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        className={'tag-pill' + (active ? ' active' : '')}
+                        aria-pressed={active}
+                        onClick={() => update(s => ({ ...s, tag: s.tag === tag ? '' : tag }))}
+                      >
+                        {tag}
+                      </button>
+                    )
+                  })}
+                  <button type="button" className="tag-pill tag-manage" aria-label="Customize task tags" title="Customize task tags"
+                    onClick={() => setSettings(true)}>+</button>
+                </div>
+              )}
               <div className="mode-grid">
                 <div className="modes" role="group" aria-label="Timer mode">
                   {modes.map(m => <button type="button" key={m} aria-pressed={mode === m}

@@ -9,7 +9,7 @@
   <key>CFBundleIconFile</key><string>palantir.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>CFBundleShortVersionString</key><string>1.0.2</string>
+  <key>CFBundleShortVersionString</key><string>1.1.0</string>
   <key>CFBundleVersion</key><string>3</string>
   <key>NSAppleEventsUsageDescription</key><string>Show the current Spotify track and let you play, pause, or skip music from the timer.</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>

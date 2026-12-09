@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { spotifyAvailable } from './SpotifyRow'
-import { defaults, labels, modes, type Preferences } from './timer'
+import { defaults, labels, modes, normalizeTag, type Preferences } from './timer'
 
 type Props = {
   saved: Preferences
@@ -13,9 +13,24 @@ export function Settings({ saved, onClose, onSave, onOpenChronicle }: Props) {
   const ref = useRef<HTMLDialogElement>(null)
   const [draft, setDraft] = useState(saved)
   const [durations, setDurations] = useState(() => modes.map(mode => String(saved[mode])))
+  const [newTag, setNewTag] = useState('')
   function restore() {
-    setDraft({ ...defaults })
+    setDraft({ ...defaults, tags: [...defaults.tags] })
     setDurations(modes.map(mode => String(defaults[mode])))
+    setNewTag('')
+  }
+  function addTag() {
+    const clean = normalizeTag(newTag)
+    if (!clean) return
+    if (draft.tags.length >= 16 || draft.tags.some(t => t.toLowerCase() === clean.toLowerCase())) {
+      setNewTag('')
+      return
+    }
+    setDraft(prev => ({ ...prev, tags: [...prev.tags, clean] }))
+    setNewTag('')
+  }
+  function removeTag(tag: string) {
+    setDraft(prev => ({ ...prev, tags: prev.tags.filter(t => t !== tag) }))
   }
   function setDuration(index: number, value: string) {
     setDurations(prev => prev.map((old, i) => index === i ? value : old))
@@ -96,6 +111,42 @@ export function Settings({ saved, onClose, onSave, onOpenChronicle }: Props) {
             <option value="orb">Seeing stone</option><option value="staff">Wizard staff</option>
           </select>
         </label>
+        <div className="setting-tags">
+          <div className="setting-tags-head">
+            <label htmlFor="new-tag-input">Task tags</label>
+            <span className="setting-tags-hint">{draft.tags.length}/16</span>
+          </div>
+          {draft.tags.length > 0 && (
+            <div className="tag-editor-list">
+              {draft.tags.map(tag => (
+                <span key={tag} className="tag-chip">
+                  <span>{tag}</span>
+                  <button type="button" aria-label={'Remove tag ' + tag} onClick={() => removeTag(tag)}>×</button>
+                </span>
+              ))}
+            </div>
+          )}
+          <div className="tag-editor-add">
+            <input
+              id="new-tag-input"
+              type="text"
+              maxLength={28}
+              placeholder="Add custom tag…"
+              value={newTag}
+              disabled={draft.tags.length >= 16}
+              onChange={e => setNewTag(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  addTag()
+                }
+              }}
+            />
+            <button type="button" className="tag-add-btn" onClick={addTag} disabled={!normalizeTag(newTag) || draft.tags.length >= 16}>
+              Add
+            </button>
+          </div>
+        </div>
         <footer className="settings-footer">
           <button type="button" className="restore" onClick={restore}>Restore defaults</button>
           <button className="save" type="submit">Save changes</button>

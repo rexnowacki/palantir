@@ -7,6 +7,7 @@ export interface SessionEntry {
   endedAt: number
   durationMs: number
   task?: string
+  tag?: string
   segments?: TimeSegment[]
 }
 
@@ -41,6 +42,7 @@ function isValidEntry(raw: unknown): raw is SessionEntry {
   if (typeof e.durationMs !== 'number' || !Number.isSafeInteger(e.durationMs) ||
       e.durationMs <= 0 || e.durationMs > MAX_DURATION_MS) return false
   if (e.task !== undefined && typeof e.task !== 'string') return false
+  if (e.tag !== undefined && typeof e.tag !== 'string') return false
   if (e.segments !== undefined && !isValidSegments(e.segments)) return false
   return true
 }
@@ -57,6 +59,7 @@ export function decodeHistory(raw: string | null): SessionEntry[] {
       if (!isValidEntry(item) || seen.has(item.id)) continue
       seen.add(item.id)
       const task = item.task?.trim()
+      const tag = item.tag?.trim()
       valid.push({
         id: item.id,
         mode: item.mode,
@@ -64,6 +67,7 @@ export function decodeHistory(raw: string | null): SessionEntry[] {
         endedAt: item.endedAt,
         durationMs: item.durationMs,
         ...(task ? { task } : {}),
+        ...(tag ? { tag } : {}),
         ...(item.segments ? { segments: item.segments.map(([s, e]) => [s, e] as TimeSegment) } : {}),
       })
     }
@@ -102,6 +106,7 @@ export function recordCompletedSession(params: {
   endedAt: number
   durationMs: number
   task?: string
+  tag?: string
   segments?: TimeSegment[]
 }): RecordResult {
   const durationMs = Math.max(1000, Math.min(MAX_DURATION_MS, Math.round(params.durationMs)))
@@ -109,6 +114,7 @@ export function recordCompletedSession(params: {
   const existing = readHistory()
   if (existing.some(e => e.id === id)) return 'duplicate'
   const task = params.task?.trim()
+  const tag = params.tag?.trim()
   const startedAt = typeof params.startedAt === 'number' && Number.isSafeInteger(params.startedAt) &&
     params.startedAt <= params.endedAt
     ? params.startedAt
@@ -124,6 +130,7 @@ export function recordCompletedSession(params: {
     endedAt: params.endedAt,
     durationMs,
     ...(task ? { task } : {}),
+    ...(tag ? { tag } : {}),
     ...(hasMultipleSegments ? { segments: validSegments.map(([s, e]) => [s, e] as TimeSegment) } : {}),
   }
   const next = [...existing, entry]
