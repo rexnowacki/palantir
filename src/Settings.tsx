@@ -37,7 +37,10 @@ export function Settings({ saved, onClose, onSave, onOpenChronicle }: Props) {
         onSave({ ...draft, focus: Number(durations[0]), short: Number(durations[1]), long: Number(durations[2]) })
       }}>
         <header className="settings-header">
-          <h2 id="settings-heading">Timer settings</h2>
+          <div className="settings-title">
+            <h2 id="settings-heading">Timer settings</h2>
+            <span className="settings-version" aria-label={'Version ' + __APP_VERSION__}>v{__APP_VERSION__}</span>
+          </div>
           <button className="close" type="button" onClick={onClose} aria-label="Close settings">×</button>
         </header>
         <div className="durations">

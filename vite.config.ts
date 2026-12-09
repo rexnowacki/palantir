@@ -1,7 +1,14 @@
+import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vite'
+
+const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string }
+const appVersion = (process.env.VERSION || pkg.version).replace(/^v/, '')
 
 export default defineConfig({
   base: './',
+  define: {
+    __APP_VERSION__: JSON.stringify(appVersion),
+  },
   build: {
     modulePreload: false,
     // Keep the bell and wordmark available on file:// origins.

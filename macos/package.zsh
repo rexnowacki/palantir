@@ -13,8 +13,12 @@ install -m 755 "$build_dir/PalantirTimer" "$contents/MacOS/PalantirTimer"
 install -m 755 "$root/macos/launcher" "$contents/Resources/launcher"
 ln -sfn ../Resources/launcher "$contents/MacOS/palantir"
 install -m 644 "$root/macos/Info.plist" "$contents/Info.plist"
-if [[ -n "${VERSION:-}" ]]; then
-  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION#v}" "$contents/Info.plist"
+app_version="${VERSION:-}"
+if [[ -z "$app_version" && -r "$root/package.json" ]]; then
+  app_version=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).version)' "$root/package.json")
+fi
+if [[ -n "$app_version" ]]; then
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${app_version#v}" "$contents/Info.plist"
 fi
 if [[ -n "${BUILD_NUMBER:-}" ]]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$contents/Info.plist"

@@ -62,7 +62,7 @@ function App() {
     if (pinned) pinned.document.documentElement.dataset.theme = preferences.theme
   }, [preferences.theme, pinned])
   useEffect(() => {
-    document.title = clock.status === 'ready' ? 'palantir' : time + ' · ' + labels[mode] + ' · palantir'
+    document.title = clock.status === 'ready' ? 'palantir v' + __APP_VERSION__ : time + ' · ' + labels[mode] + ' · palantir'
   }, [time, mode, clock.status])
   useLayoutEffect(() => {
     if (focusReturn.current) view.current?.querySelector<HTMLButtonElement>('.switch-view button')?.focus()

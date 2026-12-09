@@ -51,7 +51,8 @@
     NSWindow *window = [[NSWindow alloc] initWithContentRect:rect
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
-    window.title = mini ? @"palantir mini-player" : @"palantir";
+    NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    window.title = mini ? @"palantir mini-player" : (version.length ? [NSString stringWithFormat:@"palantir v%@", version] : @"palantir");
     window.contentMinSize = mini ? NSMakeSize(260, 260) : NSMakeSize(360, 400);
     window.releasedWhenClosed = NO;
     window.delegate = self;
