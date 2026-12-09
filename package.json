@@ -1,0 +1,23 @@
+{
+  "name": "palantir",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "build:mac": "npm run build && zsh macos/package.zsh",
+    "dist:mac": "npm run build:mac && zsh macos/dist.zsh"
+  },
+  "dependencies": {
+    "react": "16.10.2",
+    "react-dom": "16.10.2"
+  },
+  "devDependencies": {
+    "@types/react": "^16.14.0",
+    "@types/react-dom": "^16.9.0",
+    "typescript": "5.6.3",
+    "vite": "6.4.1"
+  }
+}

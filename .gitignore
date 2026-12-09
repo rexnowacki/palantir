@@ -1,0 +1,8 @@
+node_modules/
+dist/
+dist-mac/
+palantir.app/
+.DS_Store
+assets/*.png
+assets/*.zip
+

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key><string>PalantirTimer</string>
+  <key>CFBundleIdentifier</key><string>local.palantir.timer</string>
+  <key>CFBundleName</key><string>palantir</string>
+  <key>CFBundleDisplayName</key><string>palantir</string>
+  <key>CFBundleIconFile</key><string>palantir.icns</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleVersion</key><string>3</string>
+  <key>NSAppleEventsUsageDescription</key><string>Show the current Spotify track and let you play, pause, or skip music from the timer.</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+</dict>
+</plist>
