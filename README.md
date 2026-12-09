@@ -13,6 +13,10 @@
   Native Cocoa + WebKit · Universal Apple Silicon &amp; Intel · macOS 13.0+ · Local-only
 </p>
 
+<p align="center">
+  <img src="docs/screenshot.webp" alt="palantir focus timer and floating 320×320 mini-player on macOS" width="880" />
+</p>
+
 ---
 
 ## What is palantir?
