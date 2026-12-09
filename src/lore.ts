@@ -1,3 +1,4 @@
+import { splitEntryByLocalDay } from './analytics'
 import { dayKeyFromDate, localDayKey, type SessionEntry } from './history'
 
 export type OrderId = 'initiate' | 'lore' | 'blue' | 'brown' | 'grey' | 'white' | 'maia'
@@ -253,20 +254,27 @@ export function buildWizardProfile(entries: SessionEntry[], now = Date.now()): W
   const activeDays30dSet = new Set<string>()
 
   const todayKey = localDayKey(now)
-  const cutoff30d = now - 30 * 86_400_000
+  const cutoffDate = new Date(now)
+  cutoffDate.setHours(12, 0, 0, 0)
+  cutoffDate.setDate(cutoffDate.getDate() - 29)
+  const cutoff30dKey = dayKeyFromDate(cutoffDate)
 
   for (const e of entries) {
     if (e.mode === 'focus') {
       focusMs += e.durationMs
       focusCount++
-      const key = localDayKey(e.endedAt)
-      if (key === todayKey) {
-        todayFocusMs += e.durationMs
+      const finishKey = localDayKey(e.endedAt)
+      if (finishKey === todayKey) {
         todayFocusCount++
       }
-      if (e.endedAt >= cutoff30d) {
-        focusMs30d += e.durationMs
-        activeDays30dSet.add(key)
+      for (const slice of splitEntryByLocalDay(e)) {
+        if (slice.key === todayKey) {
+          todayFocusMs += slice.ms
+        }
+        if (slice.key >= cutoff30dKey && slice.key <= todayKey) {
+          focusMs30d += slice.ms
+          activeDays30dSet.add(slice.key)
+        }
       }
     } else {
       breakMs += e.durationMs

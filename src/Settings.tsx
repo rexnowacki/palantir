@@ -1,23 +1,30 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { previewBell, requestNotificationPermission } from './bell'
 import { spotifyAvailable } from './SpotifyRow'
 import { defaults, labels, modes, normalizeTag, type Preferences } from './timer'
 
 type Props = {
   saved: Preferences
+  hidden?: boolean
   onClose: () => void
   onSave: (value: Preferences) => void
   onOpenChronicle: () => void
 }
 
-export function Settings({ saved, onClose, onSave, onOpenChronicle }: Props) {
+export function Settings({ saved, hidden = false, onClose, onSave, onOpenChronicle }: Props) {
   const ref = useRef<HTMLDialogElement>(null)
+  const chronicleBtnRef = useRef<HTMLButtonElement>(null)
+  const wasHidden = useRef(false)
   const [draft, setDraft] = useState(saved)
   const [durations, setDurations] = useState(() => modes.map(mode => String(saved[mode])))
   const [newTag, setNewTag] = useState('')
+  const [notifyNote, setNotifyNote] = useState('')
+
   function restore() {
     setDraft({ ...defaults, tags: [...defaults.tags] })
     setDurations(modes.map(mode => String(defaults[mode])))
     setNewTag('')
+    setNotifyNote('')
   }
   function addTag() {
     const clean = normalizeTag(newTag)
@@ -35,16 +42,51 @@ export function Settings({ saved, onClose, onSave, onOpenChronicle }: Props) {
   function setDuration(index: number, value: string) {
     setDurations(prev => prev.map((old, i) => index === i ? value : old))
   }
+
+  async function handleNotificationToggle(enabled: boolean) {
+    setDraft(prev => ({ ...prev, notifications: enabled }))
+    if (!enabled) {
+      setNotifyNote('')
+      return
+    }
+    const status = await requestNotificationPermission()
+    if (status === 'denied') {
+      setNotifyNote('Notifications are blocked in System Settings.')
+    } else if (status === 'unavailable') {
+      setNotifyNote('System notifications are unavailable in this context.')
+    } else {
+      setNotifyNote('')
+    }
+  }
+
   useLayoutEffect(() => {
     const dialog = ref.current!
-    dialog.showModal()
-    return () => dialog.close()
-  }, [])
+    if (hidden) {
+      if (dialog.open) dialog.close()
+    } else {
+      if (!dialog.open) dialog.showModal()
+      if (wasHidden.current) {
+        chronicleBtnRef.current?.focus()
+      }
+    }
+    wasHidden.current = hidden
+  }, [hidden])
+
   useEffect(() => {
     const dialog = ref.current!
-    dialog.addEventListener('cancel', onClose)
-    return () => dialog.removeEventListener('cancel', onClose)
+    return () => { if (dialog.open) dialog.close() }
+  }, [])
+
+  useEffect(() => {
+    const dialog = ref.current!
+    const handleCancel = (e: Event) => {
+      e.preventDefault()
+      onClose()
+    }
+    dialog.addEventListener('cancel', handleCancel)
+    return () => dialog.removeEventListener('cancel', handleCancel)
   }, [onClose])
+
   return (
     <dialog ref={ref} aria-labelledby="settings-heading">
       <form onSubmit={event => {
@@ -88,15 +130,25 @@ export function Settings({ saved, onClose, onSave, onOpenChronicle }: Props) {
             <input type="checkbox" role="switch" checked={draft[key]} onChange={e => setDraft({ ...draft, [key]: e.target.checked })} />
           </label>
         ))}
-        <label className="setting-row">Session bell
-          <input type="checkbox" role="switch" checked={draft.bell} onChange={e => setDraft({ ...draft, bell: e.target.checked })} />
-        </label>
+        <div className="setting-row">
+          <label htmlFor="setting-bell" className="setting-label">Play bell</label>
+          <span className="setting-controls">
+            <button type="button" className="preview-btn" onClick={() => { void previewBell() }}>Preview</button>
+            <input id="setting-bell" type="checkbox" role="switch" checked={draft.bell} onChange={e => setDraft({ ...draft, bell: e.target.checked })} />
+          </span>
+        </div>
+        <div className="setting-row-group">
+          <label className="setting-row">Show notification
+            <input type="checkbox" role="switch" checked={draft.notifications} onChange={e => { void handleNotificationToggle(e.target.checked) }} />
+          </label>
+          {notifyNote && <p className="setting-note" role="status">{notifyNote}</p>}
+        </div>
         <label className="setting-row">Show wizard rank
           <input type="checkbox" role="switch" checked={draft.rank} onChange={e => setDraft({ ...draft, rank: e.target.checked })} />
         </label>
         <div className="setting-row">
           <span>Chronicle &amp; backup</span>
-          <button type="button" className="restore" onClick={onOpenChronicle}>Open Chronicle</button>
+          <button ref={chronicleBtnRef} type="button" className="restore" onClick={onOpenChronicle}>Open Chronicle</button>
         </div>
         {spotifyAvailable && <label className="setting-row">Show Spotify
           <input type="checkbox" role="switch" checked={draft.spotify} onChange={e => setDraft({ ...draft, spotify: e.target.checked })} />

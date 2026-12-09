@@ -32,7 +32,8 @@ When a session ends, a bronze bell tolls and your completed time is inscribed in
 ### Focus Cycles & Bronze Bell
 - **Three modes** — *Focus*, *Short break*, and *Long break* (defaults: 25 / 5 / 15 min across a 4-session cycle; customizable from 1–180 minutes and 1–12 sessions per long break).
 - **Task prompt & custom tags** — Jot down *"What do you want to focus on?"* and pick from customizable task tags (editable in Settings) so every completed session is labeled and grouped in your Chronicle.
-- **Native bronze bell & notifications** — A gentle sampled bell rings natively via macOS audio (with optional notification alerts) when a watch ends, even if the window is hidden in the menu bar.
+- **Finish early & forgiving Undo** — Done with a watch at minute 22 of 25? Click **Finish early** to bank your active minutes as an *Early focus* entry and move straight to a break (without advancing the long-break cycle). Resetting or switching modes mid-watch also offers a 10-second **Undo**.
+- **Independent bell & notification alerts** — Toggle **Play bell** (with an instant **Preview** button) and **Show notification** separately in Settings; macOS notification permission is only requested when you enable notifications.
 - **Menu bar timer & keyboard shortcuts** — Follow the live countdown directly in the macOS menu bar (closing the main window hides it cleanly without interrupting a watch), and control the timer with `Space`, `R`, `1`/`2`/`3`, `M`, `⌘,`, and `⌘L`.
 - **Sleep-safe clock** — Tracks deadlines rather than blind ticks, so waking your Mac reconciles cleanly without inventing unattended sessions.
 - **Optional auto-start** — Choose whether breaks or focus sessions begin automatically or wait for your hand.
@@ -49,7 +50,7 @@ Every completed session is saved locally and visualized inside **The Chronicle**
 - **Hours & Rest** — Stacked focus vs. break bar charts across `7D`, `30D`, `1Y`, and `All`.
 - **Watches of the Day** — A 24-hour rhythm chart from Midnight through Dawn, Noon, and Dusk showing your peak hours.
 - **Unbroken Watch & Daily Measure** — Today's focus, current and longest day streaks, 30-day active daily average, and rest ratio.
-- **Focus by Tag & Recent Entries** — Break down focus hours by custom tag, click any tag to filter your session ledger, and **Export / Import JSON** natively via macOS Save/Open panels anytime to back up or merge your history across machines.
+- **Search, Correct & Full Local Backup** — Search entries by task, tag, or date, edit typos or undo accidental deletes inline, inspect every chart with keyboard arrows or collapsible data tables, and **Export / Import** versioned backups (preserving both Chronicle history and all settings) natively via macOS Save/Open panels.
 
 As your focus hours accumulate, you gain levels and ascend through the **Orders of the Istari**:
 

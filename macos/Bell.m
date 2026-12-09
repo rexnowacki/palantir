@@ -6,7 +6,6 @@
     NSURL *_page;
     NSSound *_activeSound;
     long long _lastEnd;
-    BOOL _requestedNotifications;
 }
 
 - (instancetype)initWithPage:(NSURL *)page {
@@ -17,40 +16,31 @@
     return self;
 }
 
-- (void)playSound {
+- (BOOL)playSound {
     NSURL *wav = [NSBundle.mainBundle URLForResource:@"bronze-bell" withExtension:@"wav"];
-    if (!wav) return;
+    if (!wav) return NO;
     NSSound *sound = [[NSSound alloc] initWithContentsOfURL:wav byReference:YES];
-    if (!sound) return;
+    if (!sound) return NO;
     [_activeSound stop];
     _activeSound = sound;
-    [sound play];
+    return [sound play];
 }
 
-- (void)postNotificationWithEnd:(long long)end title:(NSString *)title body:(NSString *)body {
+- (void)postNotificationIfAuthorizedWithEnd:(long long)end title:(NSString *)title body:(NSString *)body {
     if (!NSBundle.mainBundle.bundleIdentifier.length || (!title.length && !body.length)) return;
     UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
-    void (^deliver)(void) = ^{
+    [center getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *settings) {
+        if (settings.authorizationStatus != UNAuthorizationStatusAuthorized &&
+            settings.authorizationStatus != UNAuthorizationStatusProvisional) {
+            return;
+        }
         UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
         content.title = title.length ? title : @"palantir";
         content.body = body ?: @"";
         NSString *identifier = [NSString stringWithFormat:@"palantir-bell-%lld", end];
         UNNotificationRequest *req = [UNNotificationRequest requestWithIdentifier:identifier content:content trigger:nil];
         [center addNotificationRequest:req withCompletionHandler:nil];
-    };
-    if (!_requestedNotifications) {
-        _requestedNotifications = YES;
-        [center requestAuthorizationWithOptions:(UNAuthorizationOptionAlert) completionHandler:^(BOOL granted, NSError *error) {
-            if (granted) deliver();
-        }];
-    } else {
-        [center getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *settings) {
-            if (settings.authorizationStatus == UNAuthorizationStatusAuthorized ||
-                settings.authorizationStatus == UNAuthorizationStatusProvisional) {
-                deliver();
-            }
-        }];
-    }
+    }];
 }
 
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message
@@ -62,6 +52,28 @@
         return;
     }
     NSDictionary *payload = message.body;
+    NSString *action = [payload[@"action"] isKindOfClass:NSString.class] ? payload[@"action"] : @"ring";
+
+    if ([action isEqualToString:@"preview"]) {
+        BOOL played = [self playSound];
+        reply(@{@"played": @(played)}, nil);
+        return;
+    }
+
+    if ([action isEqualToString:@"requestNotifications"]) {
+        if (!NSBundle.mainBundle.bundleIdentifier.length) {
+            reply(@{@"granted": @NO, @"status": @"unavailable"}, nil);
+            return;
+        }
+        UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
+        [center requestAuthorizationWithOptions:(UNAuthorizationOptionAlert) completionHandler:^(BOOL granted, NSError *error) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                reply(@{@"granted": @(granted), @"status": granted ? @"authorized" : @"denied"}, nil);
+            });
+        }];
+        return;
+    }
+
     id rawEnd = payload[@"end"];
     if (![rawEnd isKindOfClass:NSNumber.class]) {
         reply(nil, @"Missing bell timestamp.");
@@ -69,19 +81,22 @@
     }
     long long end = [rawEnd longLongValue];
     if (end == _lastEnd) {
-        reply(@{@"played": @NO, @"duplicate": @YES}, nil);
+        reply(@{@"played": @NO, @"notified": @NO, @"duplicate": @YES}, nil);
         return;
     }
     _lastEnd = end;
 
-    BOOL playAudio = ![payload[@"sound"] isKindOfClass:NSNumber.class] || [payload[@"sound"] boolValue];
-    if (playAudio) [self playSound];
+    BOOL playAudio = [payload[@"sound"] isKindOfClass:NSNumber.class] ? [payload[@"sound"] boolValue] : NO;
+    BOOL notify = [payload[@"notify"] isKindOfClass:NSNumber.class] ? [payload[@"notify"] boolValue] : NO;
+    BOOL played = playAudio ? [self playSound] : NO;
 
     NSString *title = [payload[@"title"] isKindOfClass:NSString.class] ? payload[@"title"] : @"palantir";
     NSString *body = [payload[@"body"] isKindOfClass:NSString.class] ? payload[@"body"] : @"";
-    if (body.length) [self postNotificationWithEnd:end title:title body:body];
+    if (notify && body.length) {
+        [self postNotificationIfAuthorizedWithEnd:end title:title body:body];
+    }
 
-    reply(@{@"played": @(playAudio)}, nil);
+    reply(@{@"played": @(played), @"notified": @(notify)}, nil);
 }
 
 @end

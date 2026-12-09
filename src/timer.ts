@@ -12,6 +12,7 @@ export interface Preferences {
   autoBreak: boolean
   autoFocus: boolean
   bell: boolean
+  notifications: boolean
   spotify: boolean
   rank: boolean
   theme: 'system' | 'dark' | 'light'
@@ -21,7 +22,7 @@ export interface Preferences {
 
 export const defaults: Preferences = {
   focus: 25, short: 5, long: 15, interval: 4,
-  autoBreak: false, autoFocus: false, bell: true, spotify: false, rank: true, theme: 'system', artwork: 'orb',
+  autoBreak: false, autoFocus: false, bell: true, notifications: false, spotify: false, rank: true, theme: 'system', artwork: 'orb',
   tags: [...defaultTags],
 }
 
@@ -56,7 +57,7 @@ export interface Session {
   version: 2
   mode: Mode
   clock: Clock
-  transition?: { from: Mode; at: number; minutes: number }
+  transition?: { from: Mode; at: number; minutes: number; early?: boolean; bankedMinutes?: number }
   completed: number
   task: string
   tag: string
@@ -100,6 +101,68 @@ export function initialSession(): Session {
 
 export function remaining(session: Session, now: number) {
   return session.clock.status === 'running' ? Math.max(0, session.clock.end - now) : session.clock.remaining
+}
+
+export function elapsed(session: Session, now: number): number {
+  if (session.clock.status === 'ready') return 0
+  return Math.max(0, completedDuration(session) - remaining(session, now))
+}
+
+export function pauseSnapshot(session: Session, now: number): Session {
+  return session.clock.status === 'running' ? toggle(session, now) : session
+}
+
+export interface EarlyFinishResult {
+  next: Session
+  entry: {
+    mode: 'focus'
+    startedAt: number
+    endedAt: number
+    durationMs: number
+    task: string
+    tag?: string
+    segments: TimeSegment[]
+    early: true
+  }
+}
+
+export function finishEarly(session: Session, now: number): EarlyFinishResult | null {
+  if (session.mode !== 'focus' || session.clock.status === 'ready') return null
+  const activeMs = Math.round(elapsed(session, now))
+  if (activeMs < 1000) return null
+
+  const segments: TimeSegment[] = session.clock.segments ? [...session.clock.segments] : []
+  let endedAt = now
+  if (session.clock.status === 'running') {
+    const left = remaining(session, now)
+    const duration = completedDuration(session)
+    const segStart = session.clock.segmentStart ?? (session.clock.end - Math.max(0, duration - left))
+    const segEnd = Math.min(now, session.clock.end)
+    endedAt = segEnd
+    if (segEnd > segStart) segments.push([segStart, segEnd])
+  } else if (segments.length > 0) {
+    endedAt = segments[segments.length - 1][1]
+  }
+
+  const startedAt = session.clock.startedAt ?? (segments.length > 0 ? segments[0][0] : endedAt - activeMs)
+  // Banking an early finish moves to a short break without advancing the full-watch long-break cycle.
+  const next = selectMode(session, 'short')
+  const bankedMinutes = Math.max(1, Math.round(activeMs / 60_000))
+  next.transition = { from: 'focus', at: now, minutes: session.preferences.short, early: true, bankedMinutes }
+
+  return {
+    next,
+    entry: {
+      mode: 'focus',
+      startedAt,
+      endedAt,
+      durationMs: activeMs,
+      task: session.task,
+      tag: session.tag || undefined,
+      segments,
+      early: true,
+    },
+  }
 }
 
 export function selectMode(session: Session, mode: Mode): Session {
@@ -165,29 +228,55 @@ function inRange(value: unknown, min: number, max: number): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
 }
 
+export function decodePreferences(raw: unknown, legacyUnversioned = false): Preferences | null {
+  if (!raw || typeof raw !== 'object') return null
+  const p = raw as Record<string, unknown>
+  if (!modes.every(m => inRange(p[m], 1, 180)) || !inRange(p.interval, 1, 12) ||
+      !['system', 'dark', 'light'].includes(p.theme as string) ||
+      !['orb', 'staff'].includes(p.artwork as string) ||
+      typeof p.autoFocus !== 'boolean' || typeof p.autoBreak !== 'boolean') return null
+
+  const autoBreak = legacyUnversioned ? defaults.autoBreak : p.autoBreak
+  const bell = p.bell === undefined ? defaults.bell : p.bell
+  if (typeof bell !== 'boolean') return null
+  const notifications = p.notifications === undefined ? defaults.notifications : p.notifications
+  if (typeof notifications !== 'boolean') return null
+  const spotify = p.spotify === undefined ? defaults.spotify : p.spotify
+  if (typeof spotify !== 'boolean') return null
+  const rank = p.rank === undefined ? defaults.rank : p.rank
+  if (typeof rank !== 'boolean') return null
+  let tags: string[]
+  if (p.tags === undefined) tags = [...defaultTags]
+  else if (!Array.isArray(p.tags)) return null
+  else tags = sanitizeTags(p.tags)
+
+  return {
+    focus: p.focus as number,
+    short: p.short as number,
+    long: p.long as number,
+    interval: p.interval as number,
+    autoBreak,
+    autoFocus: p.autoFocus,
+    bell,
+    notifications,
+    spotify,
+    rank,
+    theme: p.theme as Preferences['theme'],
+    artwork: p.artwork as Preferences['artwork'],
+    tags,
+  }
+}
+
 export function decode(raw: string | null): Session | null {
   if (!raw) return null
   try {
     const s = JSON.parse(raw)
-    const p = s.preferences
-    if (!modes.includes(s.mode) || typeof s.task !== 'string' || !p ||
-        !modes.every(m => inRange(p[m], 1, 180)) || !inRange(p.interval, 1, 12) ||
-        !inRange(s.completed, 0, p.interval) || !['system', 'dark', 'light'].includes(p.theme) ||
-        !['orb', 'staff'].includes(p.artwork) || typeof p.autoFocus !== 'boolean' || typeof p.autoBreak !== 'boolean') return null
-    // Earlier saves included autoBreak=true even when settings were never opened.
-    if (s.version === undefined) {
-      p.autoBreak = defaults.autoBreak
-      s.version = 2
-    }
-    if (p.bell === undefined) p.bell = defaults.bell
-    if (typeof p.bell !== 'boolean') return null
-    if (p.spotify === undefined) p.spotify = defaults.spotify
-    if (typeof p.spotify !== 'boolean') return null
-    if (p.rank === undefined) p.rank = defaults.rank
-    if (typeof p.rank !== 'boolean') return null
-    if (p.tags === undefined) p.tags = [...defaultTags]
-    else if (!Array.isArray(p.tags)) return null
-    else p.tags = sanitizeTags(p.tags)
+    const legacy = s.version === undefined
+    const prefs = decodePreferences(s.preferences, legacy)
+    if (!prefs || !modes.includes(s.mode) || typeof s.task !== 'string' ||
+        !inRange(s.completed, 0, prefs.interval)) return null
+    s.preferences = prefs
+    if (legacy) s.version = 2
     if (s.tag === undefined) s.tag = ''
     if (typeof s.tag !== 'string') return null
     s.tag = normalizeTag(s.tag)
@@ -212,8 +301,14 @@ export function decode(raw: string | null): Session | null {
       }
     }
     const transition = s.transition
-    if (transition && (!modes.includes(transition.from) || !Number.isSafeInteger(transition.at) ||
-        !inRange(transition.minutes, 1, 180))) delete s.transition
+    if (transition) {
+      if (!modes.includes(transition.from) || !Number.isSafeInteger(transition.at) || !inRange(transition.minutes, 1, 180)) {
+        delete s.transition
+      } else {
+        if (transition.early !== undefined && typeof transition.early !== 'boolean') delete transition.early
+        if (transition.bankedMinutes !== undefined && !inRange(transition.bankedMinutes, 1, 180)) delete transition.bankedMinutes
+      }
+    }
     return s
   } catch { return null }
 }
@@ -221,6 +316,11 @@ export function decode(raw: string | null): Session | null {
 export function transitionMessage(s: Session) {
   if (!s.transition) return ''
   const ready = s.clock.status === 'ready'
+  if (s.transition.early) {
+    const banked = s.transition.bankedMinutes ?? 1
+    const minutes = ready ? s.preferences[s.mode] : s.transition.minutes
+    return `Finished early (${banked}m banked) · ${minutes}-minute break ready · Cycle ${s.completed}/${s.preferences.interval} unchanged`
+  }
   if (s.mode === 'focus') return ready ? 'Ready for focus' : labels[s.transition.from] + ' complete · Focus started'
   const minutes = ready ? s.preferences[s.mode] : s.transition.minutes
   const kind = s.mode === 'long' ? 'long break' : 'break'

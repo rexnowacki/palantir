@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { completedDuration, completedSegments, completedStart, decode, initialSession, labels, reconcile, remaining, transitionMessage, type Session } from './timer'
+import { completedDuration, completedSegments, completedStart, decode, finishEarly, initialSession, labels, reconcile, remaining, transitionMessage, type Session } from './timer'
 import { listenForBell, requestBell } from './bell'
-import { recordCompletedSession, subscribeHistory } from './history'
+import { flushPendingEntries, getPendingEntries, recordCompletedSession, subscribeHistory } from './history'
+import { stepSessionSync } from './sessionSync'
 
 type StatusPayload = { status: string; mode: string; label: string; end: number; remaining: number; task: string }
 type StatusBridge = { postMessage(payload: StatusPayload): void }
@@ -13,63 +14,153 @@ function getStatusBridge(): StatusBridge | undefined {
 }
 
 const key = 'palantir.session.v1'
-function read() {
+function read(): string | null {
   try { return localStorage.getItem(key) } catch { return null }
 }
-function write(text: string) {
-  try { localStorage.setItem(key, text) } catch { /* The current page can still time a session. */ }
+function write(text: string): boolean {
+  try {
+    localStorage.setItem(key, text)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function historyMessageFor(status: 'error' | 'corrupt', pendingCount: number): string {
+  if (status === 'corrupt') {
+    return 'Saved Chronicle could not be read and was preserved untouched. Open Chronicle to recover it.'
+  }
+  return pendingCount > 1
+    ? `Could not save ${pendingCount} completed sessions to local storage — retrying automatically.`
+    : 'Could not save completed session to local storage — retrying automatically.'
 }
 
 export function useSession(pinned: Window | null) {
   const [session, setSession] = useState(() => decode(read()) ?? initialSession())
   const [now, setNow] = useState(Date.now)
   const [historyError, setHistoryError] = useState('')
+  const [sessionError, setSessionError] = useState('')
   const current = useRef(session)
   const lastRead = useRef(read())
+  const pendingWrite = useRef(false)
+
+  const retryPendingHistory = useCallback(() => {
+    if (getPendingEntries().length === 0) return
+    const flushed = flushPendingEntries()
+    if (flushed.status === 'ok') {
+      setHistoryError('')
+    } else {
+      setHistoryError(historyMessageFor(flushed.status, flushed.remaining))
+    }
+  }, [])
 
   const update = useCallback((change?: (s: Session, time: number) => Session) => {
     const time = Date.now()
-    const stored = read()
-    const local = current.current
-    const latest = stored === lastRead.current ? local : decode(stored) ?? local
-    const settled = reconcile(latest, time)
-    const next = change ? change(settled, time) : settled
-    if (next !== latest) {
-      const raw = JSON.stringify(next)
-      write(raw)
-      lastRead.current = raw
-    } else {
-      lastRead.current = stored
-    }
-    if (settled !== latest && latest.clock.status === 'running') {
+    const step = stepSessionSync(
+      { current: current.current, lastRead: lastRead.current, pendingWrite: pendingWrite.current },
+      { time, read, write, change },
+    )
+    lastRead.current = step.lastRead
+    pendingWrite.current = step.pendingWrite
+    setSessionError(step.saveFailed ? 'Local storage is unavailable — timer changes may not survive a restart.' : '')
+
+    if (step.settled !== step.latest && step.latest.clock.status === 'running') {
       const saved = recordCompletedSession({
-        mode: latest.mode,
-        startedAt: completedStart(latest),
-        endedAt: latest.clock.end,
-        durationMs: completedDuration(latest),
-        task: latest.task,
-        tag: latest.mode === 'focus' ? latest.tag : undefined,
-        segments: completedSegments(latest),
+        mode: step.latest.mode,
+        startedAt: completedStart(step.latest),
+        endedAt: step.latest.clock.end,
+        durationMs: completedDuration(step.latest),
+        task: step.latest.task,
+        tag: step.latest.mode === 'focus' ? step.latest.tag : undefined,
+        segments: completedSegments(step.latest),
       })
-      if (saved === 'error') {
-        setHistoryError('Could not save completed session to local storage.')
+      if (saved === 'error' || saved === 'corrupt') {
+        setHistoryError(historyMessageFor(saved, Math.max(1, getPendingEntries().length)))
       } else if (saved === 'saved') {
         setHistoryError('')
       }
-      requestBell(latest.clock.end, {
-        sound: latest.preferences.bell,
-        title: 'palantir',
-        body: transitionMessage(settled),
-      })
+      if (step.latest.preferences.bell || step.latest.preferences.notifications) {
+        requestBell(step.latest.clock.end, {
+          sound: step.latest.preferences.bell,
+          notify: step.latest.preferences.notifications,
+          title: 'palantir',
+          body: transitionMessage(step.settled),
+        })
+      }
+    } else if (getPendingEntries().length > 0) {
+      retryPendingHistory()
     }
-    current.current = next
-    setSession(next)
+
+    current.current = step.next
+    setSession(step.next)
+    setNow(time)
+  }, [retryPendingHistory])
+
+  const completeEarly = useCallback(() => {
+    const time = Date.now()
+    let bankedEntry: ReturnType<typeof finishEarly> = null
+    const step = stepSessionSync(
+      { current: current.current, lastRead: lastRead.current, pendingWrite: pendingWrite.current },
+      {
+        time,
+        read,
+        write,
+        change: (settled, nowTime) => {
+          bankedEntry = finishEarly(settled, nowTime)
+          return bankedEntry ? bankedEntry.next : settled
+        },
+      },
+    )
+    lastRead.current = step.lastRead
+    pendingWrite.current = step.pendingWrite
+    setSessionError(step.saveFailed ? 'Local storage is unavailable — timer changes may not survive a restart.' : '')
+
+    if (step.settled !== step.latest && step.latest.clock.status === 'running') {
+      const saved = recordCompletedSession({
+        mode: step.latest.mode,
+        startedAt: completedStart(step.latest),
+        endedAt: step.latest.clock.end,
+        durationMs: completedDuration(step.latest),
+        task: step.latest.task,
+        tag: step.latest.mode === 'focus' ? step.latest.tag : undefined,
+        segments: completedSegments(step.latest),
+      })
+      if (saved === 'error' || saved === 'corrupt') {
+        setHistoryError(historyMessageFor(saved, Math.max(1, getPendingEntries().length)))
+      } else if (saved === 'saved') {
+        setHistoryError('')
+      }
+      if (step.latest.preferences.bell || step.latest.preferences.notifications) {
+        requestBell(step.latest.clock.end, {
+          sound: step.latest.preferences.bell,
+          notify: step.latest.preferences.notifications,
+          title: 'palantir',
+          body: transitionMessage(step.settled),
+        })
+      }
+    } else if (bankedEntry) {
+      const entry = (bankedEntry as NonNullable<ReturnType<typeof finishEarly>>).entry
+      const saved = recordCompletedSession(entry)
+      if (saved === 'error' || saved === 'corrupt') {
+        setHistoryError(historyMessageFor(saved, Math.max(1, getPendingEntries().length)))
+      } else if (saved === 'saved') {
+        setHistoryError('')
+      }
+    }
+
+    current.current = step.next
+    setSession(step.next)
     setNow(time)
   }, [])
 
   useEffect(() => {
     const pinnedDocument = pinned?.document
-    const sync = () => { if (!document.hidden || (pinnedDocument && !pinnedDocument.hidden)) update() }
+    const sync = () => {
+      if (!document.hidden || (pinnedDocument && !pinnedDocument.hidden)) {
+        update()
+        retryPendingHistory()
+      }
+    }
     const storage = (e: StorageEvent) => { if (e.key === key || e.key === null) sync() }
     sync()
     pinnedDocument?.addEventListener('visibilitychange', sync)
@@ -82,7 +173,7 @@ export function useSession(pinned: Window | null) {
       window.removeEventListener('pageshow', sync)
       document.removeEventListener('visibilitychange', sync)
     }
-  }, [update, pinned])
+  }, [update, retryPendingHistory, pinned])
 
   useEffect(() => {
     if (session.clock.status !== 'running') return
@@ -98,21 +189,29 @@ export function useSession(pinned: Window | null) {
 
   const deadline = session.clock.status === 'running' ? session.clock.end : null
   useEffect(() => {
-    if (!session.preferences.bell || deadline === null) return
+    if ((!session.preferences.bell && !session.preferences.notifications) || deadline === null) return
     // Hidden tabs defer cycle advancement until the user returns, but can
     // still ring at the actual deadline. Recheck for edits in another window.
     const alarm = window.setTimeout(() => {
       if (!document.hidden) return
-      const latest = decode(read()) ?? current.current
-      if (latest.preferences.bell && latest.clock.status === 'running' && latest.clock.end === deadline) {
+      const latest = pendingWrite.current ? current.current : decode(read()) ?? current.current
+      if ((latest.preferences.bell || latest.preferences.notifications) && latest.clock.status === 'running' && latest.clock.end === deadline) {
         const settled = reconcile(latest, deadline)
-        requestBell(deadline, { sound: true, title: 'palantir', body: transitionMessage(settled) })
+        requestBell(deadline, {
+          sound: latest.preferences.bell,
+          notify: latest.preferences.notifications,
+          title: 'palantir',
+          body: transitionMessage(settled),
+        })
       }
     }, Math.max(0, deadline - Date.now()))
     return () => window.clearTimeout(alarm)
-  }, [deadline, session.preferences.bell])
+  }, [deadline, session.preferences.bell, session.preferences.notifications])
 
-  useEffect(() => subscribeHistory(() => setHistoryError('')), [])
+  useEffect(() => subscribeHistory(() => {
+    if (getPendingEntries().length === 0) setHistoryError('')
+    else retryPendingHistory()
+  }), [retryPendingHistory])
 
   useEffect(() => {
     const bridge = getStatusBridge()
@@ -127,5 +226,5 @@ export function useSession(pinned: Window | null) {
     })
   }, [session.clock, session.mode, session.task])
 
-  return { session, now, left: remaining(session, now), historyError, update }
+  return { session, now, left: remaining(session, now), historyError, sessionError, update, completeEarly }
 }

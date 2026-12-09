@@ -55,22 +55,46 @@ export interface TagAggregate {
 const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const DAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
+export function entrySpans(entry: SessionEntry): readonly [number, number][] {
+  return entry.segments?.length ? entry.segments : [[entry.startedAt, entry.startedAt + entry.durationMs]]
+}
+
+export function splitEntryByLocalDay(entry: SessionEntry): Array<{ key: string; ms: number }> {
+  const byDay = new Map<string, number>()
+  for (const [start, end] of entrySpans(entry)) {
+    let cursor = start
+    while (cursor < end) {
+      const d = new Date(cursor)
+      const key = dayKeyFromDate(d)
+      const nextMidnight = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 0, 0).getTime()
+      const sliceEnd = nextMidnight > cursor ? Math.min(end, nextMidnight) : end
+      if (sliceEnd <= cursor) break
+      byDay.set(key, (byDay.get(key) ?? 0) + (sliceEnd - cursor))
+      cursor = sliceEnd
+    }
+  }
+  return Array.from(byDay.entries()).map(([key, ms]) => ({ key, ms }))
+}
+
 export function aggregateByDay(entries: SessionEntry[]): Map<string, DayAggregate> {
   const map = new Map<string, DayAggregate>()
-  for (const e of entries) {
-    const key = localDayKey(e.endedAt)
+  const ensure = (key: string) => {
     let agg = map.get(key)
     if (!agg) {
       agg = { key, focusMs: 0, breakMs: 0, focusCount: 0, breakCount: 0 }
       map.set(key, agg)
     }
-    if (e.mode === 'focus') {
-      agg.focusMs += e.durationMs
-      agg.focusCount++
-    } else {
-      agg.breakMs += e.durationMs
-      agg.breakCount++
+    return agg
+  }
+  for (const e of entries) {
+    for (const slice of splitEntryByLocalDay(e)) {
+      const agg = ensure(slice.key)
+      if (e.mode === 'focus') agg.focusMs += slice.ms
+      else agg.breakMs += slice.ms
     }
+    const finishAgg = ensure(localDayKey(e.endedAt))
+    if (e.mode === 'focus') finishAgg.focusCount++
+    else finishAgg.breakCount++
   }
   return map
 }
@@ -186,21 +210,17 @@ export function buildBarBuckets(entries: SessionEntry[], range: ChartRange, now:
 
   // Monthly aggregation for '1y' and 'all'
   const byMonth = new Map<string, { focusMs: number; breakMs: number; focusCount: number; breakCount: number }>()
-  for (const e of entries) {
-    const d = new Date(e.endedAt)
-    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+  for (const agg of byDay.values()) {
+    const key = agg.key.slice(0, 7)
     let m = byMonth.get(key)
     if (!m) {
       m = { focusMs: 0, breakMs: 0, focusCount: 0, breakCount: 0 }
       byMonth.set(key, m)
     }
-    if (e.mode === 'focus') {
-      m.focusMs += e.durationMs
-      m.focusCount++
-    } else {
-      m.breakMs += e.durationMs
-      m.breakCount++
-    }
+    m.focusMs += agg.focusMs
+    m.breakMs += agg.breakMs
+    m.focusCount += agg.focusCount
+    m.breakCount += agg.breakCount
   }
 
   let startYear = today.getFullYear()
@@ -277,9 +297,7 @@ export function buildHourlyRhythm(entries: SessionEntry[]): HourBucket[] {
   const hours: HourBucket[] = Array.from({ length: 24 }, (_, hour) => ({ hour, focusMs: 0, focusCount: 0 }))
   for (const e of entries) {
     if (e.mode !== 'focus') continue
-    const spans: readonly [number, number][] = e.segments?.length
-      ? e.segments
-      : [[e.startedAt, e.startedAt + e.durationMs]]
+    const spans = entrySpans(e)
     const touchedHours = new Set<number>()
     for (const [start, end] of spans) {
       let cursor = start

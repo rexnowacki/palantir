@@ -10,7 +10,8 @@ import { prepareBell } from './bell'
 import { localDayKey } from './history'
 import { useHistory } from './useHistory'
 import { useSession } from './useSession'
-import { configure, formatTime, labels, modes, selectMode, toggle, transitionMessage } from './timer'
+import { configure, elapsed, formatTime, labels, modes, pauseSnapshot, selectMode, toggle, transitionMessage, type Mode, type Session } from './timer'
+import { formatDurationCompact } from './lore'
 
 import playIcon from '../assets/controls/play.svg?raw'
 import pauseIcon from '../assets/controls/pause.svg?raw'
@@ -38,16 +39,21 @@ function App() {
   const [pinned, setPinned] = useState<Window | null>(null)
   const [pinning, setPinning] = useState(false)
   const [pinError, setPinError] = useState('')
-  const { session, now, left, historyError, update } = useSession(pinned)
-  const { entries, profile } = useHistory(localDayKey(now))
+  const { session, now, left, historyError, sessionError, update, completeEarly } = useSession(pinned)
+  const { entries, corruptRaw, profile } = useHistory(localDayKey(now))
   const [settings, setSettings] = useState(false)
+  const [settingsKey, setSettingsKey] = useState(0)
   const [chronicle, setChronicle] = useState(false)
+  const [undoDiscard, setUndoDiscard] = useState<{ snapshot: Session; label: string } | null>(null)
+  const undoTimerRef = useRef<number | null>(null)
   const [mini, setMini] = useState(() => new URLSearchParams(location.search).get('view') === 'mini')
   const popup = useRef<Window | null>(null)
   const { mode, preferences, clock, completed } = session
   const showSpotify = spotifyAvailable && preferences.spotify
   const showRank = preferences.rank
   const running = clock.status === 'running'
+  const activeElapsed = elapsed(session, now)
+  const canFinishEarly = mode === 'focus' && clock.status !== 'ready' && activeElapsed >= 60_000
   const time = formatTime(left)
   const message = transitionMessage(session)
   const notice = session.transition && (clock.status === 'ready' || now < session.transition.at + 8000) ? message : ''
@@ -77,7 +83,7 @@ function App() {
   }, [settings, chronicle])
 
   useLayoutEffect(() => {
-    if (wasChronicleOpen.current && !chronicle) {
+    if (wasChronicleOpen.current && !chronicle && !settings) {
       const target = chronicleOrigin.current === 'wizard'
         ? view.current?.querySelector<HTMLButtonElement>('.wizard-bar')
           ?? view.current?.querySelector<HTMLButtonElement>('.settings-opener button')
@@ -85,7 +91,49 @@ function App() {
       target?.focus()
     }
     wasChronicleOpen.current = chronicle
-  }, [chronicle])
+  }, [chronicle, settings])
+
+  const clearUndo = () => {
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current)
+      undoTimerRef.current = null
+    }
+    setUndoDiscard(null)
+  }
+
+  useEffect(() => () => {
+    if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current)
+  }, [])
+
+  const discardToMode = (nextMode: Mode) => {
+    let captured: { snapshot: Session; label: string } | null = null
+    update((s, t) => {
+      const spent = elapsed(s, t)
+      if (s.clock.status !== 'ready' && spent >= 1000) {
+        const snap = pauseSnapshot(s, t)
+        const durText = spent >= 60_000 ? formatDurationCompact(spent) : `${Math.round(spent / 1000)}s`
+        captured = { snapshot: snap, label: `Discarded ${durText} of ${labels[s.mode].toLowerCase()}` }
+      }
+      return selectMode(s, nextMode)
+    })
+    if (captured) {
+      if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current)
+      setUndoDiscard(captured)
+      undoTimerRef.current = window.setTimeout(() => {
+        undoTimerRef.current = null
+        setUndoDiscard(null)
+      }, 10_000)
+    } else {
+      clearUndo()
+    }
+  }
+
+  const restoreDiscarded = () => {
+    if (!undoDiscard) return
+    const snap = undoDiscard.snapshot
+    clearUndo()
+    update(s => ({ ...snap, preferences: s.preferences }))
+  }
 
   function openMini() {
     if (popup.current && !popup.current.closed) {
@@ -143,16 +191,18 @@ function App() {
   }
   const openMiniRef = useRef<() => void>(() => {})
   openMiniRef.current = openMini
+  const discardToModeRef = useRef<(m: Mode) => void>(() => {})
+  discardToModeRef.current = discardToMode
 
   useEffect(() => {
     const win = window as Window & { __palantirCommand?: (cmd: string) => void }
     win.__palantirCommand = (cmd: string) => {
       if (cmd === 'reconcile') update()
-      else if (cmd === 'toggle') update((s, t) => toggle(s, t))
-      else if (cmd === 'reset') update(s => selectMode(s, s.mode))
-      else if (cmd === 'mode:focus') update(s => s.mode === 'focus' ? s : selectMode(s, 'focus'))
-      else if (cmd === 'mode:short') update(s => s.mode === 'short' ? s : selectMode(s, 'short'))
-      else if (cmd === 'mode:long') update(s => s.mode === 'long' ? s : selectMode(s, 'long'))
+      else if (cmd === 'toggle') { clearUndo(); update((s, t) => toggle(s, t)) }
+      else if (cmd === 'reset') discardToModeRef.current(session.mode)
+      else if (cmd === 'mode:focus') { if (session.mode !== 'focus') discardToModeRef.current('focus') }
+      else if (cmd === 'mode:short') { if (session.mode !== 'short') discardToModeRef.current('short') }
+      else if (cmd === 'mode:long') { if (session.mode !== 'long') discardToModeRef.current('long') }
       else if (cmd === 'settings') { setChronicle(false); setSettings(true) }
       else if (cmd === 'chronicle') {
         chronicleOrigin.current = showRank ? 'wizard' : 'settings'
@@ -161,7 +211,7 @@ function App() {
       } else if (cmd === 'mini') openMiniRef.current()
     }
     return () => { delete win.__palantirCommand }
-  }, [update, showRank])
+  }, [update, showRank, session.mode])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -191,21 +241,24 @@ function App() {
 
       if (event.code === 'Space' && (!target || (target.tagName !== 'BUTTON' && target.tagName !== 'A'))) {
         event.preventDefault()
+        if (event.repeat) return
+        clearUndo()
         update((s, t) => toggle(s, t))
       } else if (!event.shiftKey) {
+        if (event.repeat) return
         const key = event.key.toLowerCase()
         if (key === 'r') {
           event.preventDefault()
-          update(s => selectMode(s, s.mode))
+          discardToModeRef.current(session.mode)
         } else if (key === '1') {
           event.preventDefault()
-          update(s => s.mode === 'focus' ? s : selectMode(s, 'focus'))
+          if (session.mode !== 'focus') discardToModeRef.current('focus')
         } else if (key === '2') {
           event.preventDefault()
-          update(s => s.mode === 'short' ? s : selectMode(s, 'short'))
+          if (session.mode !== 'short') discardToModeRef.current('short')
         } else if (key === '3') {
           event.preventDefault()
-          update(s => s.mode === 'long' ? s : selectMode(s, 'long'))
+          if (session.mode !== 'long') discardToModeRef.current('long')
         } else if (key === 'm' && !mini) {
           event.preventDefault()
           openMiniRef.current()
@@ -214,12 +267,15 @@ function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [update, settings, chronicle, mini, showRank])
+  }, [update, settings, chronicle, mini, showRank, session.mode])
 
   const playLabel = (running ? 'Pause ' : clock.status === 'paused' ? 'Resume ' : 'Start ') + labels[mode].toLowerCase()
   const play = <IconButton icon={running ? 'pause' : 'play'} label={playLabel}
     text={clock.status === 'ready' && mode !== 'focus' ? playLabel : undefined}
-    onClick={() => update((s, now) => s.mode === mode && s.clock.status === clock.status ? toggle(s, now) : s)} />
+    onClick={() => {
+      clearUndo()
+      update((s, now) => s.mode === mode && s.clock.status === clock.status ? toggle(s, now) : s)
+    }} />
   const countdown = <div role="timer" aria-label={labels[mode] + ' time remaining'} aria-live="off" className="countdown">{time}</div>
 
   const announcement = message || labels[mode] + ' ' +
@@ -290,17 +346,37 @@ function App() {
               <div className="mode-grid">
                 <div className="modes" role="group" aria-label="Timer mode">
                   {modes.map(m => <button type="button" key={m} aria-pressed={mode === m}
-                    onClick={() => { if (m !== mode) update(s => selectMode(s, m)) }}>{labels[m]}</button>)}
+                    onClick={() => { if (m !== mode) discardToMode(m) }}>{labels[m]}</button>)}
                 </div>
                 <SessionProgress completed={completed} total={preferences.interval} focus={mode === 'focus'} />
               </div>
               {countdown}
               <div className="playback">
                 {play}
-                <IconButton icon="reset" label="Reset timer" onClick={() => update(s => selectMode(s, s.mode))} />
+                <IconButton icon="reset" label="Reset timer" onClick={() => discardToMode(mode)} />
                 <span className="switch-view"><IconButton icon="mini-player" label="Open mini-player" onClick={openMini} /></span>
               </div>
+              {canFinishEarly && (
+                <div className="early-action">
+                  <button
+                    type="button"
+                    className="early-finish-btn"
+                    aria-label={`Finish early and bank ${formatDurationCompact(activeElapsed)} of focus (moves to short break without advancing long-break cycle)`}
+                    onClick={() => { clearUndo(); completeEarly() }}
+                  >
+                    Finish early ({formatDurationCompact(activeElapsed)})
+                  </button>
+                </div>
+              )}
+              {undoDiscard && (
+                <p className="transition-note undo-note" role="status">
+                  <span>{undoDiscard.label}</span>
+                  {' · '}
+                  <button type="button" className="undo-btn" onClick={restoreDiscarded}>Undo</button>
+                </p>
+              )}
               {notice && <p className="transition-note">{notice}</p>}
+              {sessionError && <p className="transition-note storage-error" role="alert">{sessionError}</p>}
               {historyError && <p className="transition-note storage-error" role="alert">{historyError}</p>}
             </section>
             <footer className="dock">
@@ -313,10 +389,9 @@ function App() {
       {pinned && ReactDOM.createPortal(<main className="mini-stage">
         <div className="sr-only" role="status" aria-atomic="true">{announcement}</div>{tile}
       </main>, pinned.document.body)}
-      {settings && <Settings saved={preferences} onClose={() => setSettings(false)}
+      {settings && <Settings key={settingsKey} saved={preferences} hidden={chronicle} onClose={() => setSettings(false)}
         onOpenChronicle={() => {
           chronicleOrigin.current = 'settings'
-          setSettings(false)
           setChronicle(true)
         }}
         onSave={value => {
@@ -324,7 +399,12 @@ function App() {
           update(s => configure(s, value))
           setSettings(false)
         }} />}
-      {chronicle && <Chronicle entries={entries} onClose={() => setChronicle(false)} />}
+      {chronicle && <Chronicle entries={entries} corruptRaw={corruptRaw} preferences={preferences}
+        onRestorePreferences={restored => {
+          update(s => configure(s, restored))
+          setSettingsKey(k => k + 1)
+        }}
+        onClose={() => setChronicle(false)} />}
     </>
   )
 }

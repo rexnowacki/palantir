@@ -7,9 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.0.0)"
+        description: "Existing release tag to build (e.g. v1.1.0)"
         required: true
         type: string
+      replace_existing:
+        description: "Allow replacing an existing release archive for this tag"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -18,19 +23,44 @@ jobs:
   release:
     runs-on: macos-15
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Resolve version
+      - name: Resolve and validate release tag
         id: version
         shell: bash
+        env:
+          INPUT_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
         run: |
-          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          TAG="${INPUT_TAG}"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release tag: $TAG (expected vX.Y.Z)" >&2
+            exit 1
+          fi
           VERSION="${TAG#v}"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout exact release tag
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ steps.version.outputs.tag }}
+          fetch-depth: 0
+
+      - name: Verify checked-out commit matches tag and package version
+        shell: bash
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          TAG_COMMIT=$(git rev-parse "refs/tags/${TAG}^{commit}")
+          HEAD_COMMIT=$(git rev-parse HEAD)
+          if [[ "$TAG_COMMIT" != "$HEAD_COMMIT" ]]; then
+            echo "HEAD ($HEAD_COMMIT) does not match tag $TAG ($TAG_COMMIT)" >&2
+            exit 1
+          fi
+          PKG_VERSION=$(ruby -rjson -e 'puts JSON.parse(File.read("package.json")).fetch("version")')
+          if [[ "$PKG_VERSION" != "$VERSION" ]]; then
+            echo "package.json version ($PKG_VERSION) does not match tag $TAG ($VERSION)" >&2
+            exit 1
+          fi
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -50,6 +80,17 @@ jobs:
           BUILD_NUMBER: ${{ github.run_number }}
         run: npm run dist:mac
 
+      - name: Verify built app bundle version
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          BUNDLE_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" palantir.app/Contents/Info.plist)
+          if [[ "$BUNDLE_VERSION" != "$VERSION" ]]; then
+            echo "Built bundle version ($BUNDLE_VERSION) does not match expected version ($VERSION)" >&2
+            exit 1
+          fi
+
       - name: Compute checksum
         id: checksum
         shell: bash
@@ -62,8 +103,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.version.outputs.tag }}
+          REPLACE_EXISTING: ${{ github.event_name == 'workflow_dispatch' && inputs.replace_existing || false }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
+            if [[ "$REPLACE_EXISTING" != "true" ]]; then
+              echo "Release $TAG already exists. Pass replace_existing=true on workflow_dispatch to replace its archive." >&2
+              exit 1
+            fi
             gh release upload "$TAG" dist-mac/palantir.zip --clobber
           else
             gh release create "$TAG" dist-mac/palantir.zip \
@@ -82,9 +128,16 @@ jobs:
           git checkout -B main origin/main
 
           ruby -e '
+            require "rubygems"
             path = "Casks/palantir.rb"
             content = File.read(path)
-            content.sub!(/^  version ".*"$/, "  version \"#{ENV.fetch("VERSION")}\"")
+            target = ENV.fetch("VERSION")
+            current = content[/^  version "([^"]+)"$/, 1]
+            if current && Gem::Version.new(target) < Gem::Version.new(current)
+              puts "Skipping Homebrew cask update: #{target} is older than current cask version #{current}."
+              exit 0
+            end
+            content.sub!(/^  version ".*"$/, "  version \"#{target}\"")
             content.sub!(/^  sha256 .*$/, "  sha256 \"#{ENV.fetch("SHA256")}\"")
             File.write(path, content)
           '

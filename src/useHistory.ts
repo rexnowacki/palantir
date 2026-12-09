@@ -1,12 +1,20 @@
 import { useEffect, useMemo, useState } from 'react'
-import { readHistory, subscribeHistory, type SessionEntry } from './history'
+import { inspectStoredHistory, subscribeHistory, type SessionEntry } from './history'
 import { buildWizardProfile, type WizardProfile } from './lore'
 
-export function useHistory(dayKey?: string): { entries: SessionEntry[]; profile: WizardProfile } {
-  const [entries, setEntries] = useState<SessionEntry[]>(readHistory)
+function snapshotHistory() {
+  const state = inspectStoredHistory()
+  return {
+    entries: state.status === 'ok' ? state.entries : [],
+    corruptRaw: state.status === 'corrupt' ? state.raw : null,
+  }
+}
+
+export function useHistory(dayKey?: string): { entries: SessionEntry[]; corruptRaw: string | null; profile: WizardProfile } {
+  const [state, setState] = useState(snapshotHistory)
 
   useEffect(() => {
-    const refresh = () => setEntries(readHistory())
+    const refresh = () => setState(snapshotHistory())
     const unsubscribe = subscribeHistory(refresh)
     window.addEventListener('pageshow', refresh)
     return () => {
@@ -15,6 +23,6 @@ export function useHistory(dayKey?: string): { entries: SessionEntry[]; profile:
     }
   }, [])
 
-  const profile = useMemo(() => buildWizardProfile(entries, Date.now()), [entries, dayKey])
-  return { entries, profile }
+  const profile = useMemo(() => buildWizardProfile(state.entries, Date.now()), [state.entries, dayKey])
+  return { entries: state.entries, corruptRaw: state.corruptRaw, profile }
 }

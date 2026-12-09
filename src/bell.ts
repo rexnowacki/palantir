@@ -8,8 +8,13 @@ let context: AudioContext | undefined
 let recording: Promise<AudioBuffer> | undefined
 let lastPlayed: number | undefined
 
-type BellPayload = { end: number; sound: boolean; title?: string; body?: string }
-type BellBridge = { postMessage(payload: BellPayload): Promise<{ played?: boolean; duplicate?: boolean }> }
+type BellPayload =
+  | { action: 'preview' }
+  | { action: 'requestNotifications' }
+  | { action?: 'ring'; end: number; sound: boolean; notify: boolean; title?: string; body?: string }
+
+type BellReply = { played?: boolean; notified?: boolean; duplicate?: boolean; granted?: boolean; status?: string }
+type BellBridge = { postMessage(payload: BellPayload): Promise<BellReply> }
 
 function getBellBridge(): BellBridge | undefined {
   return (window as Window & {
@@ -27,6 +32,55 @@ export function prepareBell() {
       .then(response => response.arrayBuffer())
       .then(data => audio.decodeAudioData(data))
     void recording.catch(() => { recording = undefined })
+  }
+}
+
+export async function previewBell(): Promise<boolean> {
+  const bridge = getBellBridge()
+  if (bridge) {
+    try {
+      const reply = await bridge.postMessage({ action: 'preview' })
+      return Boolean(reply?.played)
+    } catch {
+      return false
+    }
+  }
+  prepareBell()
+  const audio = context
+  if (!audio || !recording) return false
+  try {
+    if (audio.state !== 'running') await audio.resume()
+    const buffer = await recording
+    const source = audio.createBufferSource()
+    source.buffer = buffer
+    source.connect(audio.destination)
+    source.start()
+    return true
+  } catch {
+    return false
+  }
+}
+
+export async function requestNotificationPermission(): Promise<'authorized' | 'denied' | 'unavailable'> {
+  const bridge = getBellBridge()
+  if (bridge) {
+    try {
+      const reply = await bridge.postMessage({ action: 'requestNotifications' })
+      if (reply?.granted || reply?.status === 'authorized') return 'authorized'
+      if (reply?.status === 'unavailable') return 'unavailable'
+      return 'denied'
+    } catch {
+      return 'unavailable'
+    }
+  }
+  if (typeof Notification === 'undefined') return 'unavailable'
+  if (Notification.permission === 'granted') return 'authorized'
+  if (Notification.permission === 'denied') return 'denied'
+  try {
+    const perm = await Notification.requestPermission()
+    return perm === 'granted' ? 'authorized' : 'denied'
+  } catch {
+    return 'unavailable'
   }
 }
 
@@ -55,22 +109,31 @@ async function playOnce(end: number) {
   else play()
 }
 
-export function requestBell(end: number, options?: { sound?: boolean; title?: string; body?: string }) {
+export function requestBell(end: number, options?: { sound?: boolean; notify?: boolean; title?: string; body?: string }) {
   if (!recent(end)) return
-  const sound = options?.sound ?? true
+  const sound = options?.sound ?? false
+  const notify = options?.notify ?? false
+  if (!sound && !notify) return
+
   const bridge = getBellBridge()
   if (bridge) {
     if (lastPlayed === end) return
     lastPlayed = end
     void bridge.postMessage({
+      action: 'ring',
       end,
       sound,
+      notify,
       title: options?.title ?? 'palantir',
       body: options?.body ?? '',
     }).catch(() => {
       if (sound) void playOnce(end).catch(() => {})
     })
     return
+  }
+
+  if (notify && typeof Notification !== 'undefined' && Notification.permission === 'granted' && options?.body) {
+    try { new Notification(options.title ?? 'palantir', { body: options.body }) } catch { /* ignore */ }
   }
   if (!sound) return
   try { localStorage.setItem(requestKey, String(end)) } catch { /* Play locally. */ }
