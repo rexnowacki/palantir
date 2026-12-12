@@ -17,15 +17,24 @@ export function OrderSigil({ order, size = 14 }: { order: OrderId; size?: number
 }
 
 type Props = {
+  covered: boolean
   profile: WizardProfile
   onOpen: () => void
 }
 
-export function WizardStatus({ profile, onOpen }: Props) {
+export function WizardStatus({ profile, onOpen, covered }: Props) {
   const [hover, setHover] = useState(false)
   const [focused, setFocused] = useState(false)
   const [dismissed, setDismissed] = useState(false)
-  const open = (hover || focused) && !dismissed
+  const open = !covered && (hover || focused) && !dismissed
+
+  // Modal dismissal restores keyboard focus. Only a fresh interaction should reopen the tip.
+  useLayoutEffect(() => {
+    if (!covered) return
+    setHover(false)
+    setFocused(false)
+    setDismissed(true)
+  }, [covered])
 
   useLayoutEffect(() => {
     if (!open) return
@@ -42,7 +51,7 @@ export function WizardStatus({ profile, onOpen }: Props) {
   return (
     <div
       className="wizard-bar-wrap"
-      onMouseEnter={() => { setHover(true); setDismissed(false) }}
+      onMouseMove={() => { if (!hover && !covered) { setHover(true); setDismissed(false) } }}
       onMouseLeave={() => setHover(false)}
     >
       <button
@@ -50,8 +59,8 @@ export function WizardStatus({ profile, onOpen }: Props) {
         className={'wizard-bar order-' + order.id}
         aria-label={label}
         onClick={onOpen}
-        onFocus={() => { setFocused(true); setDismissed(false) }}
-        onBlur={() => setFocused(false)}
+        onFocus={() => { if (!dismissed && !covered) setFocused(true) }}
+        onBlur={() => { setFocused(false); if (!covered) setDismissed(false) }}
       >
         <span className="wizard-row">
           <span className="wizard-identity">

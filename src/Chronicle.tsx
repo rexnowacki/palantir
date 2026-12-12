@@ -18,6 +18,7 @@ import {
   exportHistoryJson,
   localDayKey,
   mergeImportedHistory,
+  previewImport,
   restoreHistoryEntry,
   updateHistoryEntry,
   type SessionEntry,
@@ -29,6 +30,9 @@ import {
   WIZARD_ORDERS,
 } from './lore'
 import { labels, type Preferences } from './timer'
+import { activeOn, filterSessions, sessionsCsv } from './review'
+import { limits, type useBackups } from './backups'
+import { WeeklyReview } from './WeeklyReview'
 import { OrderSigil } from './WizardStatus'
 
 type ExportResult = { status: 'saved' | 'cancelled' | 'error'; message?: string }
@@ -41,6 +45,7 @@ function getExportBridge(): ExportBridge | undefined {
 }
 
 type Props = {
+  backups: ReturnType<typeof useBackups>
   entries: SessionEntry[]
   unavailable: boolean
   corruptRaw?: string | null
@@ -83,7 +88,7 @@ function msUntilNextMidnight(now: number): number {
   return Math.max(1000, next - now)
 }
 
-export function Chronicle({ entries, corruptRaw = null, unavailable, preferences, onRestorePreferences, onClose }: Props) {
+export function Chronicle({ backups, entries: allEntries, corruptRaw = null, unavailable, preferences, onRestorePreferences, onClose }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const heatmapScrollRef = useRef<HTMLDivElement>(null)
@@ -101,6 +106,11 @@ export function Chronicle({ entries, corruptRaw = null, unavailable, preferences
   const [focusedHourIdx, setFocusedHourIdx] = useState(9)
 
   const [selectedTag, setSelectedTag] = useState<string | null>(null)
+  const [project, setProject] = useState<string | null>(null)
+  const [ledgerDay, setLedgerDay] = useState('')
+  const ledgerRef = useRef<HTMLElement>(null)
+  const [editProject, setEditProject] = useState('')
+  const entries = useMemo(() => filterSessions(allEntries, selectedTag, project), [allEntries, selectedTag, project])
   const [searchQuery, setSearchQuery] = useState('')
   const [showAllLog, setShowAllLog] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -109,7 +119,16 @@ export function Chronicle({ entries, corruptRaw = null, unavailable, preferences
   const [deletedUndo, setDeletedUndo] = useState<SessionEntry | null>(null)
   const [ledgerMessage, setLedgerMessage] = useState('')
 
-  const [recovery, setRecovery] = useState<{ name: string; text: string; original: string } | null>(null)
+  const [confirmClear, setConfirmClear] = useState(false)
+  const previewRef = useRef<HTMLDivElement>(null)
+  const [recovery, setRecovery] = useState<{ name: string; text: string; original?: string } | null>(null)
+  const preview = useMemo(() => recovery && previewImport(recovery.text, recovery.original), [recovery, allEntries, corruptRaw])
+  useLayoutEffect(() => {
+    if (recovery) {
+      previewRef.current?.focus()
+      previewRef.current?.scrollIntoView({ block: 'center' })
+    }
+  }, [recovery])
   const [exporting, setExporting] = useState(false)
   const [ioMessage, setIoMessage] = useState('')
   const [ioError, setIoError] = useState(false)
@@ -133,6 +152,24 @@ export function Chronicle({ entries, corruptRaw = null, unavailable, preferences
       window.removeEventListener('pageshow', refreshNow)
     }
   }, [])
+
+  useEffect(() => {
+    setSelectedDay(null)
+    setSelectedBar(null)
+    setSelectedHour(null)
+    setShowAllLog(false)
+  }, [entries])
+
+  function openDay(cell: HeatmapCell) {
+    setFocusedDayKey(cell.key)
+    setLedgerDay(cell.key)
+    setSearchQuery('')
+    setShowAllLog(false)
+    requestAnimationFrame(() => {
+      ledgerRef.current?.focus()
+      ledgerRef.current?.scrollIntoView({ block: 'start' })
+    })
+  }
 
   const profile = useMemo(() => buildWizardProfile(entries, now), [entries, now])
   const heatmap = useMemo(() => buildHeatmap(entries, now), [entries, now])
@@ -208,7 +245,7 @@ export function Chronicle({ entries, corruptRaw = null, unavailable, preferences
       }
       return
     }
-    const blob = new Blob([content], { type: 'application/json' })
+    const blob = new Blob([content], { type: filename.endsWith('.csv') ? 'text/csv;charset=utf-8' : 'application/json' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
@@ -252,12 +289,8 @@ export function Chronicle({ entries, corruptRaw = null, unavailable, preferences
     const reader = new FileReader()
     reader.onload = () => {
       const text = typeof reader.result === 'string' ? reader.result : ''
-      if (corruptRaw !== null) {
-        setRecovery({ name: file.name, text, original: corruptRaw })
-        setIoMessage('')
-      } else {
-        applyImport(text)
-      }
+      setRecovery({ name: file.name, text, original: corruptRaw ?? undefined })
+      setIoMessage('')
     }
     reader.onerror = () => {
       setIoError(true)
@@ -316,11 +349,12 @@ export function Chronicle({ entries, corruptRaw = null, unavailable, preferences
     setEditingId(entry.id)
     setEditTask(entry.task ?? '')
     setEditTag(entry.tag ?? '')
+    setEditProject(entry.project ?? '')
     setLedgerMessage('')
   }
 
   function saveEdit(entry: SessionEntry) {
-    const status = updateHistoryEntry(entry.id, { task: editTask, tag: entry.mode === 'focus' ? editTag : '' })
+    const status = updateHistoryEntry(entry.id, { task: editTask, project: editProject, tag: entry.mode === 'focus' ? editTag : '' })
     if (status === 'saved') {
       setEditingId(null)
       setLedgerMessage('')
@@ -371,7 +405,10 @@ export function Chronicle({ entries, corruptRaw = null, unavailable, preferences
   }
 
   function handleHeatmapKeyDown(e: React.KeyboardEvent, w: number, d: number) {
-    if (e.key === 'ArrowRight') { e.preventDefault(); moveHeatmapFocus(w + 1, d) }
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      openDay(heatmap.weeks[w][d])
+    } else if (e.key === 'ArrowRight') { e.preventDefault(); moveHeatmapFocus(w + 1, d) }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); moveHeatmapFocus(w - 1, d) }
     else if (e.key === 'ArrowDown') { e.preventDefault(); moveHeatmapFocus(w, d + 1) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); moveHeatmapFocus(w, d - 1) }
@@ -446,13 +483,10 @@ export function Chronicle({ entries, corruptRaw = null, unavailable, preferences
   const peakHour = hours.reduce((best, h) => (h.focusMs > best.focusMs ? h : best), hours[0])
   const activeHours = useMemo(() => hours.filter(h => h.focusMs > 0), [hours])
 
-  // Recent entries (newest first, filtered by tag + search query)
+  // Calendar selection and search narrow the ledger and CSV only.
   const recentAll = useMemo(() => {
     let list = [...entries].reverse()
-    if (selectedTag) {
-      if (selectedTag === '__untagged__') list = list.filter(e => e.mode === 'focus' && !e.tag)
-      else list = list.filter(e => e.tag?.toLowerCase() === selectedTag.toLowerCase())
-    }
+    if (ledgerDay) list = list.filter(e => activeOn(e, ledgerDay))
     const q = searchQuery.trim().toLowerCase()
     if (q) {
       list = list.filter(e => {
@@ -461,6 +495,7 @@ export function Chronicle({ entries, corruptRaw = null, unavailable, preferences
         const fullDate = formatDayDate(new Date(e.endedAt)).toLowerCase()
         const modeText = (e.early ? 'early focus' : labels[e.mode]).toLowerCase()
         return (e.task?.toLowerCase().includes(q)) ||
+          (e.project?.toLowerCase().includes(q)) ||
           (e.tag?.toLowerCase().includes(q)) ||
           modeText.includes(q) ||
           dayKey.includes(q) ||
@@ -469,7 +504,7 @@ export function Chronicle({ entries, corruptRaw = null, unavailable, preferences
       })
     }
     return list
-  }, [entries, selectedTag, searchQuery])
+  }, [entries, ledgerDay, searchQuery])
   const visibleLog = showAllLog ? recentAll : recentAll.slice(0, 12)
 
   // Heatmap SVG sizing
@@ -514,22 +549,18 @@ export function Chronicle({ entries, corruptRaw = null, unavailable, preferences
             <button type="button" className="restore" onClick={() => { void handleRecoverRaw() }} disabled={exporting}>
               Export raw data
             </button>
-            {recovery && recovery.original === corruptRaw ? (
-              <>
-                <span>Restore {recovery.name}? This saves a local copy of unreadable data, replaces the Chronicle, includes pending sessions and applies any backed-up settings.</span>
-                <button type="button" className="restore" onClick={() => setRecovery(null)}>Cancel</button>
-                <button type="button" className="restore" onClick={() => {
-                  setRecovery(null)
-                  applyImport(recovery.text, recovery.original)
-                }}>Confirm restore</button>
-              </>
-            ) : (
-              <button type="button" className="restore" onClick={() => fileRef.current?.click()}>Restore from backup</button>
-            )}
+            <button type="button" className="restore" onClick={() => fileRef.current?.click()}>Restore from backup</button>
             {ioError && ioMessage && <span>{ioMessage}</span>}
           </div>
         )}
 
+        <div className="chronicle-filters">
+          <SessionFilter field="project" entries={allEntries} value={project} change={setProject} />
+          <SessionFilter field="tag" entries={allEntries} value={selectedTag} change={setSelectedTag} />
+          <span className="section-readout">{entries.length} of {allEntries.length} sessions</span>
+          {(project !== null || selectedTag !== null) && <button type="button" className="restore"
+            onClick={() => { setProject(null); setSelectedTag(null) }}>Clear filters</button>}
+        </div>
         {/* Order & Craft Banner */}
         <section className={'chronicle-rank order-' + order.id} aria-label="Wizard rank">
           <div className="rank-head">
@@ -627,6 +658,7 @@ export function Chronicle({ entries, corruptRaw = null, unavailable, preferences
         </section>
 
         {/* 52-Week Activity Heatmap */}
+        <WeeklyReview entries={entries} now={now} today={profile.todayFocusMs} streak={profile.longestStreak} preferences={preferences} />
         <section className="chronicle-section" aria-label="Yearly study heatmap">
           <div className="section-head">
             <h3>Year of the Seeing Stone</h3>
@@ -646,7 +678,7 @@ export function Chronicle({ entries, corruptRaw = null, unavailable, preferences
             </span>
           </div>
           <div className="heatmap-scroll" ref={heatmapScrollRef} onMouseLeave={() => setSelectedDay(null)}>
-            <svg className="heatmap-svg" width={hmWidth} height={hmHeight} viewBox={`0 0 ${hmWidth} ${hmHeight}`} role="group" aria-label="52-week focus activity calendar. Use arrow keys to inspect days.">
+            <svg className="heatmap-svg" width={hmWidth} height={hmHeight} viewBox={`0 0 ${hmWidth} ${hmHeight}`} role="group" aria-label="52-week focus activity calendar. Use arrow keys to inspect days and Enter to open sessions.">
               {heatmap.monthLabels.map(m => (
                 <text key={m.col + m.label} x={hmLeft + m.col * step} y={11} className="chart-axis-text" aria-hidden="true">{m.label}</text>
               ))}
@@ -678,7 +710,7 @@ export function Chronicle({ entries, corruptRaw = null, unavailable, preferences
                       className={'hm-cell hm-' + cell.level + (active ? ' hm-active' : '')}
                       onMouseEnter={() => setSelectedDay(cell)}
                       onFocus={() => { setFocusedDayKey(cell.key); setSelectedDay(cell) }}
-                      onClick={() => { setFocusedDayKey(cell.key); setSelectedDay(cell) }}
+                      onClick={() => openDay(cell)}
                       onKeyDown={e => handleHeatmapKeyDown(e, w, d)}
                     />
                   )
@@ -686,6 +718,7 @@ export function Chronicle({ entries, corruptRaw = null, unavailable, preferences
               )}
             </svg>
           </div>
+          <span className="section-readout">Select a day or press Enter to open its sessions.</span>
           <div className="heatmap-legend" aria-hidden="true">
             <span>Quiet</span>
             {[0, 1, 2, 3, 4].map(lvl => <i key={lvl} className={'hm-swatch hm-' + lvl} />)}
@@ -902,22 +935,22 @@ export function Chronicle({ entries, corruptRaw = null, unavailable, preferences
             <div className="section-head">
               <h3>Focus by Tag</h3>
               <span className="section-readout">
-                {selectedTag
-                  ? <>Filtered: <strong>{selectedTag === '__untagged__' ? 'Untagged' : selectedTag}</strong> · <button type="button" className="tag-clear-filter" onClick={() => setSelectedTag(null)}>Show all</button></>
-                  : 'Click a tag to filter entries'}
+                {selectedTag !== null
+                  ? <>Filtered: <strong>{selectedTag === '' ? 'Untagged' : selectedTag}</strong> · <button type="button" className="tag-clear-filter" onClick={() => setSelectedTag(null)}>Show all</button></>
+                  : 'Select a tag to filter the Chronicle'}
               </span>
             </div>
             <ul className="tag-breakdown">
               {tagBreakdown.map(item => {
-                const key = item.untagged ? '__untagged__' : item.tag
-                const active = selectedTag === key
+                const key = item.untagged ? '' : item.tag
+                const active = selectedTag?.toLowerCase() === key.toLowerCase()
                 return (
                   <li key={key}>
                     <button
                       type="button"
                       className={'tag-bar-row' + (active ? ' active' : '') + (item.untagged ? ' untagged' : '')}
                       aria-pressed={active}
-                      onClick={() => setSelectedTag(prev => prev === key ? null : key)}
+                      onClick={() => setSelectedTag(active ? null : key)}
                     >
                       <span className="tag-bar-meta">
                         <span className="tag-bar-name">{item.tag}</span>
@@ -935,23 +968,31 @@ export function Chronicle({ entries, corruptRaw = null, unavailable, preferences
         )}
 
         {/* Recent Ledger */}
-        <section className="chronicle-section" aria-label="Recent sessions">
+        <section className="chronicle-section" ref={ledgerRef} tabIndex={-1} aria-label="Recent sessions">
           <div className="section-head">
-            <h3>Recent Entries</h3>
+            <h3>{ledgerDay ? formatDayDate(new Date(ledgerDay + 'T12:00:00')) : 'Recent Entries'}</h3>
+            {ledgerDay && <button type="button" className="restore" onClick={() => {
+              setLedgerDay('')
+              heatmapRefs.current.get(ledgerDay)?.focus()
+            }}>All dates</button>}
+            <button type="button" className="restore" disabled={exporting || !recentAll.length}
+              onClick={() => void saveTextFile('palantir-' + (ledgerDay || localDayKey(now)) + '.csv',
+                sessionsCsv(recentAll), 'Exported ' + recentAll.length + ' sessions.', 'CSV download started.')}>Export CSV</button>
             <span className="section-readout">
-              {selectedTag || searchQuery.trim()
+              {ledgerDay || searchQuery.trim()
                 ? `${recentAll.length} matching of ${entries.length}`
                 : `${entries.length} total logged`}
             </span>
           </div>
 
+          {ledgerDay && <span className="section-readout">Full sessions with active time on this date. CSV includes their full durations.</span>}
           {entries.length > 0 && (
             <div className="ledger-search-wrap">
               <input
                 type="search"
                 className="ledger-search"
-                aria-label="Search chronicle entries by task, tag, or date"
-                placeholder="Search by task, tag, or date (e.g. Dec 9 or 2026-12)…"
+                aria-label="Search chronicle entries by task, project, tag, or date"
+                placeholder="Search by task, project, tag, or date (e.g. Dec 9 or 2026-12)…"
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
               />
@@ -969,7 +1010,7 @@ export function Chronicle({ entries, corruptRaw = null, unavailable, preferences
 
           {recentAll.length === 0 ? (
             <p className="ledger-empty">
-              {entries.length === 0
+              {allEntries.length === 0
                 ? 'The seeing stone is still. Complete a focus session to inscribe your first entry.'
                 : 'No entries match that filter.'}
             </p>
@@ -999,6 +1040,8 @@ export function Chronicle({ entries, corruptRaw = null, unavailable, preferences
                             }}
                             autoFocus
                           />
+                          <input className="ledger-edit-input" aria-label="Edit session project" placeholder="Project"
+                            maxLength={48} value={editProject} onChange={e => setEditProject(e.target.value)} />
                           {entry.mode === 'focus' && (
                             <select
                               className="ledger-edit-tag"
@@ -1018,6 +1061,7 @@ export function Chronicle({ entries, corruptRaw = null, unavailable, preferences
                       ) : (
                         <>
                           <span className="ledger-task" title={entry.task || undefined}>
+                            {entry.project && <span className="ledger-project" title={entry.project}>{entry.project}</span>}
                             {entry.tag && <span className="ledger-tag">{entry.tag}</span>}
                             <span className="ledger-task-text">
                               {entry.task || <span className="ledger-unmarked">{entry.mode === 'focus' ? 'Unmarked study' : 'Quiet rest'}</span>}
@@ -1044,6 +1088,51 @@ export function Chronicle({ entries, corruptRaw = null, unavailable, preferences
           )}
         </section>
 
+        <section className="chronicle-section" aria-label="Local backups">
+          <div className="section-head">
+            <h3>Local Backups</h3>
+            <label className="section-readout">Automatic snapshots{' '}
+              <select value={backups.keep} onChange={e => { backups.change(Number(e.target.value)); setConfirmClear(false) }}>
+                {limits.map(n => <option key={n} value={n}>{n ? 'Keep last ' + n : 'Off'}</option>)}
+              </select>
+            </label>
+          </div>
+          <p className="section-readout">Save a copy after changes to saved sessions or settings. Lowering the limit removes older copies. Turning backups off keeps existing copies. Export JSON for a separate file.</p>
+          {backups.error && <p className="setting-note" role="alert">{backups.error}</p>}
+          {backups.rows.length > 0 && <details>
+            <summary>{backups.rows.length} saved on this device</summary>
+            {backups.rows.map(row => <div className="snapshot-row" key={row.id}>
+              <span>{new Date(row.time).toLocaleString()} · {row.count} {row.count === 1 ? 'session' : 'sessions'}</span>
+              <button type="button" className="restore" onClick={async () => {
+                const text = await backups.read(row.id)
+                if (text) setRecovery({ name: new Date(row.time).toLocaleString(), text, original: corruptRaw ?? undefined })
+              }}>Preview</button>
+            </div>)}
+            {!backups.keep && (confirmClear ? <div className="snapshot-row">
+              Delete all local snapshots?
+              <button type="button" className="restore" onClick={() => setConfirmClear(false)}>Cancel</button>
+              <button type="button" className="restore" onClick={() => { void backups.clear(); setConfirmClear(false) }}>Confirm delete</button>
+            </div> : <button type="button" className="restore" onClick={() => setConfirmClear(true)}>Clear local snapshots</button>)}
+          </details>}
+          {recovery && preview && <div className="corrupt-banner" ref={previewRef} tabIndex={-1} role="group" aria-label="Restore preview">
+            <strong>Restore preview · {recovery.name}</strong>
+            {preview.ok ? <>
+              <p>{preview.added} new · {preview.duplicates} duplicates · {preview.rejected} rejected · {preview.total} sessions after restore</p>
+              <p>{recovery.original !== undefined ? 'A local copy of the unreadable data will be saved before replacement. Pending sessions are included.' :
+                'Existing sessions and edits are kept. Only missing sessions are added.'}
+                {preview.preferences ? ' Backed-up timer settings and goals will replace current settings.' :
+                  preview.preferencesRejected ? ' Invalid settings will be skipped.' : ' Current settings stay unchanged.'}</p>
+            </> : <p role="alert">{preview.reason === 'storage' ? 'Storage unavailable.' :
+              preview.reason === 'changed' ? 'History changed. Select the backup again.' :
+              'Invalid backup. Check the file format, timestamps and active durations.'}</p>}
+            <button type="button" className="restore" onClick={() => setRecovery(null)}>Cancel</button>
+            <button type="button" className="save" disabled={!preview.ok} onClick={() => {
+              setRecovery(null)
+              applyImport(recovery.text, recovery.original)
+            }}>Confirm restore</button>
+          </div>}
+        </section>
+
         <footer className="chronicle-footer">
           <div className="chronicle-io">
             <button type="button" className="restore" onClick={() => { void handleExport() }} disabled={exporting || !!corruptRaw}>
@@ -1061,4 +1150,30 @@ export function Chronicle({ entries, corruptRaw = null, unavailable, preferences
       </div>
     </dialog>
   )
+}
+
+
+function SessionFilter({ field, entries, value, change }: {
+  field: 'project' | 'tag'
+  entries: SessionEntry[]
+  value: string | null
+  change: (value: string | null) => void
+}) {
+  const options = useMemo(() => {
+    const names = new Map<string, string>()
+    for (const entry of entries) {
+      const text = entry[field]
+      if (text) names.set(text.toLowerCase(), text)
+    }
+    if (value) names.set(value.toLowerCase(), value)
+    return [...names.values()].sort((a, b) => a.localeCompare(b))
+  }, [entries, field, value])
+  return <label>{field === 'tag' ? 'Tag' : 'Project'}
+    <select value={value === null ? '' : ':' + value}
+      onChange={e => change(e.target.value ? e.target.value.slice(1) : null)}>
+      <option value="">All {field}s</option>
+      <option value=":">{field === 'tag' ? 'Untagged focus' : 'No project'}</option>
+      {options.map(name => <option key={name} value={':' + name}>{name}</option>)}
+    </select>
+  </label>
 }

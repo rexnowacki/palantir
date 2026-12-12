@@ -209,6 +209,17 @@ export function Settings({ saved, hidden = false, onClose, onSave, onOpenChronic
         <label className="setting-row">Orb progress ring
           <input type="checkbox" role="switch" checked={draft.ring} onChange={e => setDraft({ ...draft, ring: e.target.checked })} />
         </label>
+        {(['dailyGoal', 'weeklyGoal'] as const).map(key => (
+          <label className="setting-row" key={key}>
+            {key === 'dailyGoal' ? 'Daily' : 'Weekly'} focus goal
+            <span className="setting-controls">
+              <input type="number" className="goal-input" min={0} max={key === 'dailyGoal' ? 1440 : 10080}
+                step={1} placeholder="Off" value={draft[key] || ''}
+                onChange={e => setDraft({ ...draft, [key]: Number(e.target.value) })} /> min
+            </span>
+          </label>
+        ))}
+        <p className="setting-note">Clear either goal to turn it off. Track progress in the Chronicle.</p>
         <MacSettings />
         <div className="setting-tags">
           <div className="setting-tags-head">

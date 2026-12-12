@@ -7,6 +7,7 @@ export interface SessionEntry {
   endedAt: number
   durationMs: number
   task?: string
+  project?: string
   tag?: string
   segments?: TimeSegment[]
   early?: boolean
@@ -70,6 +71,7 @@ function isValidEntry(raw: unknown): raw is SessionEntry {
   if (typeof e.durationMs !== 'number' || !Number.isSafeInteger(e.durationMs) ||
       e.durationMs <= 0 || e.durationMs > MAX_DURATION_MS) return false
   if (e.task !== undefined && typeof e.task !== 'string') return false
+  if (e.project !== undefined && (typeof e.project !== 'string' || e.project.length > 48)) return false
   if (e.tag !== undefined && typeof e.tag !== 'string') return false
   if (e.segments !== undefined && !isValidSegments(e.segments)) return false
   if (e.early !== undefined && typeof e.early !== 'boolean') return false
@@ -95,6 +97,7 @@ function validTimeline(e: Pick<SessionEntry, 'startedAt' | 'endedAt' | 'duration
 
 function normalizeEntry(item: SessionEntry): SessionEntry {
   const task = item.task?.trim()
+  const project = item.project?.trim()
   const tag = item.tag?.trim()
   return {
     id: item.id,
@@ -104,6 +107,7 @@ function normalizeEntry(item: SessionEntry): SessionEntry {
     durationMs: item.durationMs,
     ...(task ? { task } : {}),
     ...(tag ? { tag } : {}),
+    ...(project ? { project } : {}),
     ...(item.segments ? { segments: item.segments.map(([s, e]) => [s, e] as TimeSegment) } : {}),
     ...(item.early ? { early: true } : {}),
   }
@@ -305,6 +309,7 @@ export function recordCompletedSession(params: {
   endedAt: number
   durationMs: number
   task?: string
+  project?: string
   tag?: string
   segments?: TimeSegment[]
   early?: boolean
@@ -312,6 +317,7 @@ export function recordCompletedSession(params: {
   const durationMs = Math.max(1000, Math.min(MAX_DURATION_MS, Math.round(params.durationMs)))
   const id = makeEntryId(params.mode, params.endedAt, durationMs)
   const task = params.task?.trim()
+  const project = params.project?.trim()
   const tag = params.tag?.trim()
   const startedAt = typeof params.startedAt === 'number' && Number.isSafeInteger(params.startedAt) &&
     params.startedAt <= params.endedAt
@@ -329,6 +335,7 @@ export function recordCompletedSession(params: {
     durationMs,
     ...(task ? { task } : {}),
     ...(tag ? { tag } : {}),
+    ...(project ? { project } : {}),
     ...(hasMultipleSegments ? { segments: validSegments.map(([s, e]) => [s, e] as TimeSegment) } : {}),
     ...(params.early ? { early: true } : {}),
   }
@@ -386,7 +393,7 @@ export function recordCompletedSession(params: {
   return alreadySaved ? 'duplicate' : 'saved'
 }
 
-export function updateHistoryEntry(id: string, patch: { task?: string; tag?: string }): MutateResult {
+export function updateHistoryEntry(id: string, patch: { task?: string; tag?: string; project?: string }): MutateResult {
   const state = inspectStoredHistory()
   if (state.status === 'unavailable') return 'error'
   if (state.status === 'corrupt') {
@@ -397,6 +404,7 @@ export function updateHistoryEntry(id: string, patch: { task?: string; tag?: str
   if (index === -1) return 'not_found'
   const prev = state.entries[index]
   const nextTask = patch.task !== undefined ? patch.task.trim() : prev.task
+  const project = patch.project !== undefined ? patch.project.trim().slice(0, 48) : prev.project
   const nextTag = patch.tag !== undefined ? patch.tag.trim() : prev.tag
   const updated: SessionEntry = {
     id: prev.id,
@@ -404,6 +412,7 @@ export function updateHistoryEntry(id: string, patch: { task?: string; tag?: str
     startedAt: prev.startedAt,
     endedAt: prev.endedAt,
     durationMs: prev.durationMs,
+    ...(project ? { project } : {}),
     ...(nextTask ? { task: nextTask } : {}),
     ...(nextTag ? { tag: nextTag } : {}),
     ...(prev.segments ? { segments: prev.segments } : {}),
@@ -456,7 +465,15 @@ export function backupEntries(): SessionEntry[] | null {
   return state.status === 'ok' ? withPending(state.entries) : null
 }
 
+export function previewImport(raw: string, recoverRaw?: string): ImportResult {
+  return processImport(raw, recoverRaw, false)
+}
+
 export function mergeImportedHistory(raw: string, recoverRaw?: string): ImportResult {
+  return processImport(raw, recoverRaw, true)
+}
+
+function processImport(raw: string, recoverRaw: string | undefined, commit: boolean): ImportResult {
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
@@ -515,7 +532,7 @@ export function mergeImportedHistory(raw: string, recoverRaw?: string): ImportRe
     return { ok: false, reason: 'invalid', rejected }
   }
 
-  if (recoverRaw !== undefined || added > 0) {
+  if (commit && (recoverRaw !== undefined || added > 0)) {
     // Commit backup and queued entries together only after preserving the unreadable data.
     if (recoverRaw !== undefined && !preserveCorruptHistory(recoverRaw)) return { ok: false, reason: 'storage' }
     merged.sort((a, b) => a.endedAt - b.endedAt)

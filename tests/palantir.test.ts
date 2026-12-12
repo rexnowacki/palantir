@@ -28,6 +28,7 @@ import {
   getPendingEntries,
   inspectStoredHistory,
   mergeImportedHistory,
+  previewImport,
   readHistory,
   recordCompletedSession,
   restoreHistoryEntry,
@@ -35,6 +36,7 @@ import {
 } from '../src/history'
 import { stepSessionSync } from '../src/sessionSync'
 import { aggregateByDay, buildHourlyRhythm, buildTagBreakdown, splitEntryByLocalDay } from '../src/analytics'
+import { activeOn, filterSessions, sessionsCsv, weeklyReview } from '../src/review'
 import { buildWizardProfile } from '../src/lore'
 
 const store = new Map<string, string>()
@@ -701,5 +703,88 @@ describe('v1.3.0 timer presets', () => {
       assert.equal(decodePreferences({ ...prefs, presets: [{ ...custom, ...invalid }] }), null)
     }
     assert.equal(decodePreferences({ ...prefs, presets: [custom, { ...custom, name: 'EDIT' }] }), null)
+  })
+})
+
+describe('v1.4.0 Chronicle', () => {
+  const minute = 60_000
+  const at = (day: number, hour: number, min = 0) => new Date(2026, 11, day, hour, min).getTime()
+  const watch = {
+    id: 'a', mode: 'focus' as const, startedAt: at(5, 23, 50), endedAt: at(6, 2, 10),
+    durationMs: 25 * minute, project: 'Book', tag: 'Writing', task: 'Chapter one',
+    segments: [[at(5, 23, 50), at(6, 0, 5)], [at(6, 2), at(6, 2, 10)]] as [number, number][],
+  }
+
+  it('includes only days with active time and splits Sunday review hours at midnight', () => {
+    assert.equal(activeOn(watch, '2026-12-05'), true)
+    assert.equal(activeOn(watch, '2026-12-06'), true)
+    assert.equal(activeOn(watch, '2026-12-07'), false)
+    const paused = { ...watch, endedAt: at(7, 0, 15),
+      segments: [[at(5, 23, 50), at(6, 0)], [at(7, 0), at(7, 0, 15)]] as [number, number][] }
+    assert.equal(activeOn(paused, '2026-12-06'), false)
+    const report = weeklyReview([watch], at(7, 12))
+    assert.equal(report.lastWeek, 10 * minute)
+    assert.equal(report.thisWeek, 15 * minute)
+    assert.deepEqual(report.peaks.map(h => [h.hour, h.focusMs]), [[2, 10 * minute], [0, 5 * minute]])
+    assert.deepEqual(report.bestDay, { key: '2026-12-06', ms: 15 * minute })
+    assert.deepEqual(report.bestWeek, report.bestDay)
+    assert.deepEqual(weeklyReview([], at(7, 12)).peaks, [])
+  })
+
+  it('combines case-insensitive project and focus tag filters and keeps unassigned values distinct', () => {
+    const rest = { ...watch, id: 'b', mode: 'short' as const, tag: undefined }
+    const blank = { ...watch, id: 'c', project: undefined, tag: undefined }
+    const entries = [watch, rest, blank]
+    assert.deepEqual(filterSessions(entries, 'writing', 'BOOK'), [watch])
+    assert.deepEqual(filterSessions(entries, null, 'Book'), [watch, rest])
+    assert.deepEqual(filterSessions(entries, '', null), [blank])
+    assert.deepEqual(filterSessions(entries, null, ''), [blank])
+    assert.deepEqual(filterSessions(entries, 'Writing', ''), [])
+  })
+
+  it('preserves projects through early completion, edit, backup, and goal restoration', () => {
+    const started = toggle({ ...initialSession(), project: 'Book' }, at(6, 9))
+    const loaded = decode(JSON.stringify(started))
+    assert.ok(loaded)
+    const early = finishEarly(loaded, at(6, 9, 5))
+    assert.ok(early)
+    assert.equal(recordCompletedSession(early.entry), 'saved')
+    const entry = readHistory()[0]
+    assert.equal(entry.project, 'Book')
+    assert.equal(updateHistoryEntry(entry.id, { project: 'Essay' }), 'saved')
+    const preferences = { ...started.preferences, dailyGoal: 30, weeklyGoal: 150 }
+    const text = exportHistoryJson(readHistory(), preferences)
+    store.clear()
+    const preview = previewImport(text)
+    assert.ok(preview.ok)
+    assert.equal(preview.added, 1)
+    assert.deepEqual(readHistory(), [])
+    assert.deepEqual(mergeImportedHistory(text), preview)
+    assert.equal(readHistory()[0].project, 'Essay')
+    assert.deepEqual(preview.preferences, preferences)
+    assert.equal(decodePreferences({ ...preferences, dailyGoal: 1441 }), null)
+    assert.equal(decodePreferences({ ...preferences, weeklyGoal: -1 }), null)
+  })
+
+  it('previews recovery without writing to damaged or pending storage', () => {
+    store.set('palantir.history.v1', '{bad')
+    store.set('palantir.history.pending.v1', JSON.stringify([watch]))
+    const previous = [...store]
+    const snapshot = exportHistoryJson([watch], initialSession().preferences)
+    const preview = previewImport(snapshot, '{bad')
+    assert.ok(preview.ok)
+    assert.equal(preview.duplicates, 1)
+    assert.deepEqual([...store], previous)
+    assert.equal(dispatchedEvents, 0)
+    assert.deepEqual(mergeImportedHistory(snapshot, '{bad'), preview)
+    assert.deepEqual(readHistory(), [watch])
+  })
+
+  it('exports filtered full sessions with exact duration, escaped fields and literal spreadsheet text', () => {
+    const entries = [{ ...watch, project: 'A, "B"', task: '=1+2\nnext' }, { ...watch, id: 'other', tag: 'Planning' }]
+    const csv = sessionsCsv(filterSessions(entries, 'writing', null))
+    assert.ok(csv.includes('"1500000","A, ""B""","Writing","\'=1+2\nnext"'))
+    assert.ok(!csv.includes('Planning'))
+    assert.ok(csv.endsWith('\r\n'))
   })
 })

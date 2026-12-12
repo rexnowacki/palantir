@@ -8,6 +8,7 @@ import { SpotifyRow, spotifyAvailable } from './SpotifyRow'
 import { WizardStatus } from './WizardStatus'
 import { prepareBell } from './bell'
 import { localDayKey } from './history'
+import { useBackups } from './backups'
 import { useHistory } from './useHistory'
 import { useSession } from './useSession'
 import { completedDuration, configure, elapsed, formatTime, labels, modes, pauseSnapshot, selectMode, toggle, transitionMessage, undoDiscardIfUnchanged, type Mode, type Session } from './timer'
@@ -41,6 +42,7 @@ function App() {
   const [pinError, setPinError] = useState('')
   const { session, now, left, historyError, sessionError, update, completeEarly } = useSession(pinned)
   const { entries, corruptRaw, unavailable, profile } = useHistory(localDayKey(now))
+  const projectNames = React.useMemo(() => [...new Set(entries.map(e => e.project).filter(Boolean))].sort(), [entries])
   const [settings, setSettings] = useState(false)
   const [settingsKey, setSettingsKey] = useState(0)
   const [chronicle, setChronicle] = useState(false)
@@ -50,6 +52,7 @@ function App() {
   const [mini, setMini] = useState(() => new URLSearchParams(location.search).get('view') === 'mini')
   const popup = useRef<Window | null>(null)
   const { mode, preferences, clock, completed } = session
+  const backups = useBackups(entries, preferences, mini, chronicle)
   const showSpotify = spotifyAvailable && preferences.spotify
   const showRank = preferences.rank
   const running = clock.status === 'running'
@@ -360,26 +363,30 @@ function App() {
                     onClick={() => { update(s => ({ ...s, task: '' })); promptRef.current?.focus() }}>×</button>
                 )}
               </div>
-              {preferences.tags.length > 0 && (
-                <div className="tag-strip" role="group" aria-label="Task tag">
-                  {preferences.tags.map(tag => {
-                    const active = session.tag === tag
-                    return (
-                      <button
-                        key={tag}
-                        type="button"
-                        className={'tag-pill' + (active ? ' active' : '')}
-                        aria-pressed={active}
-                        onClick={() => update(s => ({ ...s, tag: s.tag === tag ? '' : tag }))}
-                      >
-                        {tag}
-                      </button>
-                    )
-                  })}
-                  <button type="button" className="tag-pill tag-manage" aria-label="Customize task tags" title="Customize task tags"
-                    onClick={() => setSettings(true)}>+</button>
-                </div>
-              )}
+              <div className="tag-strip" role="group" aria-label="Project and tag">
+                <input className="project-input tag-pill" placeholder="+ Project" aria-label="Project" list="known-projects"
+                  maxLength={48} value={session.project} onChange={e => {
+                    const project = e.target.value
+                    update(s => ({ ...s, project }))
+                  }} onKeyDown={e => { if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur() }} />
+                <datalist id="known-projects">{projectNames.map(name => <option key={name} value={name} />)}</datalist>
+                {preferences.tags.map(tag => {
+                  const active = session.tag === tag
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      className={'tag-pill' + (active ? ' active' : '')}
+                      aria-pressed={active}
+                      onClick={() => update(s => ({ ...s, tag: s.tag === tag ? '' : tag }))}
+                    >
+                      {tag}
+                    </button>
+                  )
+                })}
+                <button type="button" className="tag-pill tag-manage" aria-label="Customize task tags" title="Customize task tags"
+                  onClick={() => setSettings(true)}>+</button>
+              </div>
               <div className="mode-grid">
                 <div className="modes" role="group" aria-label="Timer mode">
                   {modes.map(m => <button type="button" key={m} aria-pressed={mode === m}
@@ -418,7 +425,7 @@ function App() {
             </section>
             <footer className="dock">
               {showSpotify && <SpotifyRow />}
-              {showRank && <WizardStatus profile={profile} onOpen={() => { chronicleOrigin.current = 'wizard'; setChronicle(true) }} />}
+              {showRank && <WizardStatus covered={chronicle || settings} profile={profile} onOpen={() => { chronicleOrigin.current = 'wizard'; setChronicle(true) }} />}
             </footer>
           </div>
         </>}
@@ -436,7 +443,7 @@ function App() {
           update(s => configure(s, value))
           setSettings(false)
         }} />}
-      {chronicle && <Chronicle entries={entries} corruptRaw={corruptRaw} unavailable={unavailable} preferences={preferences}
+      {chronicle && <Chronicle backups={backups} entries={entries} corruptRaw={corruptRaw} unavailable={unavailable} preferences={preferences}
         onRestorePreferences={restored => {
           update(s => configure(s, restored))
           setSettingsKey(k => k + 1)

@@ -1,11 +1,12 @@
 {
   "name": "palantir",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "test": "node scripts/test.mjs",
+    "test:webkit": "npm run build && zsh scripts/test-webkit.zsh",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "build:mac": "npm run build && zsh macos/package.zsh",

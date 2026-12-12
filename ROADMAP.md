@@ -35,12 +35,13 @@ Keep the timer quiet, preserve the seeing stone and Chronicle aesthetic, and kee
 
 ## v1.4.0 — Chronicle and reflection
 
-- [ ] Make heatmap days open their sessions with mouse and keyboard.
-- [ ] Apply tag and project filters consistently across charts, summaries, and the ledger.
-- [ ] Add a weekly review with focus time, most productive hours, and comparison with the previous week.
-- [ ] Add optional daily and weekly goals and personal records for days, weeks, and streaks.
-- [ ] Export filtered sessions to CSV while keeping JSON as the full backup format.
-- [ ] Add rolling local backups with retention controls, restore previews, and a tested recovery path.
+- [x] Make heatmap days open their sessions with mouse and keyboard.
+- [x] Apply tag and project filters consistently across charts, summaries, and the ledger.
+- [x] Add a weekly review with focus time, most productive hours, and comparison with the previous week.
+- [x] Add optional daily and weekly goals and personal records for days, weeks, and streaks.
+- [x] Export filtered sessions to CSV while keeping JSON as the full backup format.
+- [x] Add rolling local backups with retention controls, restore previews, and a tested recovery path.
+- [x] Keep the wizard tooltip closed when focus returns from the Chronicle so Spotify controls stay visible.
 
 ## v2.0.0 — Storage and distribution
 

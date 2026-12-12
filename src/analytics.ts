@@ -328,7 +328,7 @@ export function buildTagBreakdown(entries: SessionEntry[]): TagAggregate[] {
     totalFocusMs += e.durationMs
     const clean = e.tag?.trim()
     if (clean) hasTagged = true
-    const key = clean ? clean.toLowerCase() : '__untagged__'
+    const key = clean ? clean.toLowerCase() : ''
     let agg = map.get(key)
     if (!agg) {
       agg = { tag: clean || 'Untagged', focusMs: 0, focusCount: 0, ...(clean ? {} : { untagged: true }) }

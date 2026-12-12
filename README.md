@@ -59,7 +59,10 @@ Open **Settings → Mac & global shortcuts** to configure this Mac. These contro
 ### The Chronicle & Wizard Orders
 Every completed session is saved locally and visualized inside **The Chronicle** — click your rank bar at the bottom of the timer (or open **Settings → Chronicle & backup** if you hide the wizard rank):
 
-- **Year of the Seeing Stone** — A 52-week focus activity heatmap.
+- **Year of the Seeing Stone** — Select a day on the heatmap or use the arrow keys and Enter to open its sessions. All dates returns to the calendar.
+- **Projects and tags** — Enter a project beside the task tags, or add it to a past entry with Edit. Combine project and tag filters at the top of the Chronicle to update the summaries, charts, records and ledger together. Tags apply to focus sessions. Projects also include breaks.
+- **Weekly Review** — See focus time since Sunday, the previous full week, your three busiest local hours, best day, best week and longest streak. Set optional daily and weekly goals in minutes in Settings. Clear a goal to disable it.
+- **Export CSV** — Export every matching ledger entry, including results beyond the first page. The day view includes full sessions with active time on that day. CSV includes UTC timestamps, local finish dates and active milliseconds. JSON backups always include the full Chronicle.
 - **Hours & Rest** — Stacked focus vs. break bar charts across `7D`, `30D`, `1Y`, and `All`.
 - **Watches of the Day** — A 24-hour rhythm chart from Midnight through Dawn, Noon, and Dusk showing your peak hours.
 - **Unbroken Watch & Daily Measure** — Today's focus, current and longest day streaks, 30-day active daily average, and rest ratio. Each local day with active focus time counts toward your streak. A session crossing midnight can count toward two days, but its completion counts only on the day it ends. Paused time earns no credit.
@@ -140,9 +143,15 @@ xattr -dr com.apple.quarantine /Applications/palantir.app
 
 `palantir` keeps your active timer state, preferences, and full Chronicle history locally on your machine in the app's WebKit data store (`~/Library/WebKit/local.palantir.timer`). There are no accounts, no analytics, and no telemetry. If you turn on **Show Spotify**, the app loads the current track's album cover image over HTTPS from Spotify's image servers. Use **Export backup** inside *The Chronicle* to save history, pending completions, and settings. If storage is unavailable, the app warns you that it cannot create a full backup.
 
+### Rolling local backups
+
+In **Chronicle → Local Backups**, choose the last 3, 7, 14 or 30 snapshots. Automatic snapshots are off by default. Once a session is saved, changes to history or portable settings create a new snapshot. Snapshots live in the app’s local IndexedDB storage and share the device with your Chronicle. Keep a separate JSON export for device loss or migration.
+
+Reducing retention prunes old copies. Turning snapshots off preserves existing copies and reveals **Clear local snapshots**. To recover, expand the list, select **Preview**, review the session counts and settings changes, then confirm or cancel. A merge keeps your current edits and adds missing sessions.
+
 ### Restoring the Chronicle
 
-Use **Import JSON** to merge a backup with readable history. Existing sessions are kept, duplicate IDs are skipped, and valid backup settings are applied. The import reports rejected entries, including those whose active segments overlap or disagree with the recorded duration.
+Use **Import JSON** to preview a backup, then confirm to merge it with readable history. Existing sessions are kept, duplicate IDs are skipped, and valid backup settings are applied. The import reports rejected entries, including those whose active segments overlap or disagree with the recorded duration.
 
 If the Chronicle is unreadable, use **Export raw data** to keep a separate copy. Choose **Restore from backup**, select a Palantir v1 or v2 backup, then choose **Confirm restore** or **Cancel**. Recovery saves the damaged data locally before replacing it and includes queued completions once. If validation or saving fails, the original stays in place.
 
@@ -156,6 +165,7 @@ Requires Node.js (22+ recommended) and Xcode Command Line Tools (`clang`) to pac
 npm install
 npm run dev        # run the web UI locally in your browser
 npm test           # run unit tests
+npm run test:webkit # run isolated Chronicle UI checks on macOS
 npm run build      # type-check and build the static web bundle
 npm run build:mac  # compile universal Cocoa/WebKit wrapper and build palantir.app
 npm run dist:mac   # build palantir.app and archive dist-mac/palantir.zip
@@ -168,6 +178,7 @@ If you build locally and want quick shortcuts to your local `palantir.app`, run 
 Pushing a version tag triggers `.github/workflows/release.yml`, which builds the universal `palantir.zip`, creates a GitHub Release, and updates `Casks/palantir.rb` on `main` automatically:
 
 ```zsh
-git tag v1.3.0
-git push origin v1.3.0
+version="v$(node -p "require('./package.json').version")"
+git tag "$version"
+git push origin "$version"
 ```

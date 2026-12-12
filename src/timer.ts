@@ -19,6 +19,8 @@ export const standardPresets: TimerPreset[] = [
 ]
 
 export interface Preferences {
+  dailyGoal: number
+  weeklyGoal: number
   presets: TimerPreset[]
   ring: boolean
   focus: number
@@ -37,7 +39,7 @@ export interface Preferences {
 }
 
 export const defaults: Preferences = {
-  presets: [], ring: false,
+  presets: [], ring: false, dailyGoal: 0, weeklyGoal: 0,
   focus: 25, short: 5, long: 15, interval: 4,
   autoBreak: false, autoFocus: false, bell: true, notifications: false, spotify: false, rank: true, theme: 'system', artwork: 'orb',
   tags: [...defaultTags],
@@ -77,6 +79,7 @@ export interface Session {
   transition?: { from: Mode; at: number; minutes: number; early?: boolean; bankedMinutes?: number }
   completed: number
   task: string
+  project: string
   tag: string
   preferences: Preferences
 }
@@ -111,6 +114,7 @@ export function initialSession(): Session {
     clock: ready('focus', defaults),
     completed: 0,
     task: '',
+    project: '',
     tag: '',
     preferences: { ...defaults, tags: [...defaults.tags] },
   }
@@ -137,6 +141,7 @@ export interface EarlyFinishResult {
     endedAt: number
     durationMs: number
     task: string
+    project?: string
     tag?: string
     segments: TimeSegment[]
     early: true
@@ -175,6 +180,7 @@ export function finishEarly(session: Session, now: number): EarlyFinishResult | 
       endedAt,
       durationMs: activeMs,
       task: session.task,
+      project: session.project || undefined,
       tag: session.tag || undefined,
       segments,
       early: true,
@@ -274,6 +280,9 @@ export function decodePreferences(raw: unknown, legacyUnversioned = false): Pref
   if (typeof spotify !== 'boolean') return null
   const rank = p.rank === undefined ? defaults.rank : p.rank
   if (typeof rank !== 'boolean') return null
+  const dailyGoal = p.dailyGoal === undefined ? 0 : p.dailyGoal
+  const weeklyGoal = p.weeklyGoal === undefined ? 0 : p.weeklyGoal
+  if (!inRange(dailyGoal, 0, 1440) || !inRange(weeklyGoal, 0, 10080)) return null
   const ring = p.ring === undefined ? false : p.ring
   const presets = p.presets === undefined ? [] : p.presets
   if (typeof ring !== 'boolean' || !Array.isArray(presets) || presets.length > 16 || !presets.every(validPreset)) return null
@@ -285,7 +294,7 @@ export function decodePreferences(raw: unknown, legacyUnversioned = false): Pref
   else tags = sanitizeTags(p.tags)
 
   return {
-    ring,
+    dailyGoal, weeklyGoal, ring,
     presets: presets.map(({ name, focus, short, long, interval }) => ({ name: name.trim(), focus, short, long, interval })),
     focus: p.focus as number,
     short: p.short as number,
@@ -313,6 +322,9 @@ export function decode(raw: string | null): Session | null {
         !inRange(s.completed, 0, prefs.interval)) return null
     s.preferences = prefs
     if (legacy) s.version = 2
+    if (s.project === undefined) s.project = ''
+    if (typeof s.project !== 'string') return null
+    s.project = s.project.slice(0, 48)
     if (s.tag === undefined) s.tag = ''
     if (typeof s.tag !== 'string') return null
     s.tag = normalizeTag(s.tag)

@@ -73,6 +73,7 @@ export function useSession(pinned: Window | null) {
         endedAt: step.latest.clock.end,
         durationMs: completedDuration(step.latest),
         task: step.latest.task,
+        project: step.latest.project,
         tag: step.latest.mode === 'focus' ? step.latest.tag : undefined,
         segments: completedSegments(step.latest),
       })
@@ -124,6 +125,7 @@ export function useSession(pinned: Window | null) {
         endedAt: step.latest.clock.end,
         durationMs: completedDuration(step.latest),
         task: step.latest.task,
+        project: step.latest.project,
         tag: step.latest.mode === 'focus' ? step.latest.tag : undefined,
         segments: completedSegments(step.latest),
       })

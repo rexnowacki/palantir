@@ -8,6 +8,7 @@ static NSString *SanitizeFilename(id raw) {
     if (!name.length || [name isEqualToString:@"."] || [name isEqualToString:@".."]) {
         return @"palantir-chronicle.json";
     }
+    if ([name.lowercaseString hasSuffix:@".csv"]) return name;
     return [name.lowercaseString hasSuffix:@".json"] ? name : [name stringByAppendingString:@".json"];
 }
 
@@ -41,7 +42,7 @@ static NSString *SanitizeFilename(id raw) {
 
     NSSavePanel *panel = [NSSavePanel savePanel];
     panel.nameFieldStringValue = filename;
-    panel.allowedContentTypes = @[UTTypeJSON];
+    panel.allowedContentTypes = [filename.lowercaseString hasSuffix:@".csv"] ? @[UTTypeCommaSeparatedText] : @[UTTypeJSON];
     panel.canCreateDirectories = YES;
 
     void (^finish)(NSModalResponse) = ^(NSModalResponse response) {
