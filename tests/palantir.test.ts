@@ -17,8 +17,10 @@ import {
   selectMode,
   toggle,
   transitionMessage,
+  undoDiscardIfUnchanged,
 } from '../src/timer'
 import {
+  backupEntries,
   clearPendingEntries,
   deleteHistoryEntry,
   exportHistoryJson,
@@ -36,6 +38,7 @@ import { aggregateByDay, buildHourlyRhythm, buildTagBreakdown, splitEntryByLocal
 import { buildWizardProfile } from '../src/lore'
 
 const store = new Map<string, string>()
+let failStorageReads = false
 let failStorageWrites = false
 let dispatchedEvents = 0
 
@@ -49,7 +52,10 @@ let dispatchedEvents = 0
   constructor(type: string) { this.type = type }
 }
 ;(globalThis as unknown as { localStorage: unknown }).localStorage = {
-  getItem(key: string) { return store.has(key) ? store.get(key)! : null },
+  getItem(key: string) {
+    if (failStorageReads) throw new Error('Unavailable')
+    return store.get(key) ?? null
+  },
   setItem(key: string, value: string) {
     if (failStorageWrites) throw new Error('QuotaExceededError')
     store.set(key, value)
@@ -60,6 +66,7 @@ let dispatchedEvents = 0
 
 beforeEach(() => {
   store.clear()
+  failStorageReads = false
   failStorageWrites = false
   dispatchedEvents = 0
   clearPendingEntries()
@@ -516,5 +523,183 @@ describe('midnight splitting, early finish, ledger edits, and full v2 backups', 
     const decoded = decodePreferences(legacyPrefs)
     assert.ok(decoded)
     assert.equal(decoded.notifications, false)
+  })
+})
+
+describe('v1.2.1 storage and timer regressions', () => {
+  const historyKey = 'palantir.history.v1'
+  const pendingKey = 'palantir.history.pending.v1'
+  const original = '{broken'
+  const entry = {
+    id: 'first', mode: 'focus' as const, startedAt: 0, endedAt: 600_000, durationMs: 60_000,
+  }
+
+  it('retains the deadline when both read and write fail on Start', () => {
+    const current = initialSession()
+    let disk = JSON.stringify(current)
+    const first = stepSessionSync({ current, lastRead: disk, pendingWrite: false }, {
+      time: 1000, read: () => undefined, write: () => false, change: toggle,
+    })
+    assert.equal(first.lastRead, disk)
+    assert.ok(first.pendingWrite)
+    const retry = stepSessionSync({ ...first, current: first.next }, {
+      time: 1200, read: () => disk, write: raw => { disk = raw; return true },
+    })
+    assert.equal(retry.pendingWrite, false)
+    assert.deepEqual(retry.next.clock, first.next.clock)
+    assert.equal(retry.next.clock.status, 'running')
+    assert.deepEqual(decode(disk)?.clock, first.next.clock)
+  })
+
+  it('guards Undo even before the mini-player storage event arrives', () => {
+    const snapshot = pauseSnapshot(toggle(initialSession(), 0), 5000)
+    const expected = selectMode(snapshot, 'focus')
+    const remote = toggle(expected, 6000)
+    assert.equal(undoDiscardIfUnchanged(expected, expected, snapshot), snapshot)
+    const step = stepSessionSync({ current: expected, lastRead: JSON.stringify(expected), pendingWrite: false }, {
+      time: 6500, read: () => JSON.stringify(remote), write: () => assert.fail('overwrote the mini-player'),
+      change: current => undoDiscardIfUnchanged(current, expected, snapshot),
+    })
+    assert.deepEqual(step.next, decode(JSON.stringify(remote)))
+  })
+
+  it('only replaces the exact damaged history after a complete valid restore', () => {
+    store.set(historyKey, original)
+    store.set('palantir.history.corrupt.v1', 'older damage')
+    assert.equal(recordCompletedSession({ ...entry, endedAt: 900_000 }), 'corrupt')
+    const queued = getPendingEntries()[0]
+    const backup = exportHistoryJson([entry, queued], initialSession().preferences)
+    assert.equal(backupEntries(), null)
+    assert.equal(mergeImportedHistory(backup).ok, false)
+    assert.equal(mergeImportedHistory(backup, 'other damage').ok, false)
+    for (const invalid of ['{}', '[]', '{', exportHistoryJson([entry, { ...entry, durationMs: -1 }])]) {
+      assert.equal(mergeImportedHistory(invalid, original).ok, false)
+    }
+    failStorageWrites = true
+    assert.equal(mergeImportedHistory(backup, original).ok, false)
+    assert.equal(store.get(historyKey), original)
+    assert.deepEqual(getPendingEntries(), [queued])
+    failStorageWrites = false
+    assert.equal(mergeImportedHistory(backup, original).ok, true)
+    assert.equal(store.get('palantir.history.corrupt.v1'), 'older damage')
+    assert.equal(store.get('palantir.history.corrupt.v1.1'), original)
+    assert.equal(store.has(pendingKey), false)
+    assert.equal(flushPendingEntries().saved, 0)
+    assert.deepEqual(readHistory(), [entry, queued])
+    assert.equal(mergeImportedHistory(backup, original).ok, false)
+  })
+
+  it('requires a recovery copy and replays pending sessions absent from a legacy backup', () => {
+    store.set(historyKey, original)
+    store.set(pendingKey, JSON.stringify([entry]))
+    const backup = exportHistoryJson([])
+    failStorageWrites = true
+    assert.equal(mergeImportedHistory(backup, original).ok, false)
+    assert.equal(store.get(historyKey), original)
+    failStorageWrites = false
+    assert.equal(mergeImportedHistory(backup, original).ok, true)
+    assert.deepEqual(readHistory(), [entry])
+    assert.deepEqual(getPendingEntries(), [])
+  })
+
+  it('backs up saved, persisted pending and memory-only watches once each or reports failure', () => {
+    assert.deepEqual(backupEntries(), [])
+    store.set(historyKey, JSON.stringify([entry]))
+    store.set(pendingKey, JSON.stringify([entry, { ...entry, id: 'second' }]))
+    failStorageWrites = true
+    recordCompletedSession({ ...entry, endedAt: 900_000 })
+    assert.equal(backupEntries()?.length, 3)
+    store.set(pendingKey, '{')
+    assert.equal(backupEntries(), null)
+    failStorageReads = true
+    assert.deepEqual(inspectStoredHistory(), { status: 'unavailable' })
+    assert.equal(backupEntries(), null)
+  })
+
+  it('keeps a clock correction during a local pause from invalidating history', () => {
+    assert.equal(recordCompletedSession({ ...entry, segments: [[0, 30_000], [10_000, 40_000]] }), 'saved')
+    assert.equal(readHistory()[0].durationMs, 60_000)
+    assert.equal(readHistory()[0].segments, undefined)
+  })
+
+  it('rejects inconsistent timestamps, overlap, unsorted segments and inflated minutes', () => {
+    for (const patch of [
+      { segments: [[0, 600_000]] },
+      { segments: [[0, 30_000], [20_000, 50_000]] },
+      { segments: [[60_000, 90_000], [0, 30_000]] },
+      { segments: [[-1, 59_999]] },
+      { segments: [[550_000, 610_000]] },
+      { endedAt: 10 }, { endedAt: Number.MAX_SAFE_INTEGER },
+    ]) {
+      assert.deepEqual(mergeImportedHistory(JSON.stringify([{ ...entry, ...patch }])),
+        { ok: false, reason: 'invalid', rejected: 1 })
+    }
+    assert.deepEqual(readHistory(), [])
+  })
+
+  it('counts local days with focus, skips paused days and reconciles all chart totals across DST', () => {
+    const zone = process.env.TZ
+    process.env.TZ = 'America/New_York'
+    try {
+      for (const [month, day] of [[2, 8], [10, 1]]) {
+        const at = (d: number, h: number, m: number) => new Date(2026, month, day + d, h, m).getTime()
+        const start = at(-1, 23, 55)
+        const end = at(0, 0, 5)
+        const resumed = at(0, 3, 30)
+        const finish = resumed + 300_000
+        const watch = { ...entry, startedAt: start, endedAt: finish, durationMs: 900_000,
+          tag: 'Writing', segments: [[start, end], [resumed, finish]] }
+        store.clear()
+        assert.equal(mergeImportedHistory(JSON.stringify([watch])).ok, true)
+        const entries = readHistory()
+        const profile = buildWizardProfile(entries, finish)
+        assert.equal(profile.currentStreak, 2)
+        assert.equal(profile.focusMs, 900_000)
+        assert.equal(profile.todayFocusMs, 600_000)
+        assert.equal(buildTagBreakdown(entries)[0].focusMs, profile.focusMs)
+        assert.equal(buildHourlyRhythm(entries).reduce((n, h) => n + h.focusMs, 0), profile.focusMs)
+        assert.equal([...aggregateByDay(entries).values()].reduce((n, d) => n + d.focusMs, 0), profile.focusMs)
+        const later = at(2, 10, 0)
+        const paused = { ...entries[0], endedAt: later, segments: [[start, end], [later - 300_000, later]] as [number, number][] }
+        assert.equal(buildWizardProfile([paused], later).currentStreak, 1)
+        assert.equal(buildWizardProfile([paused], later).longestStreak, 2)
+      }
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+  })
+})
+
+describe('v1.3.0 timer presets', () => {
+  const custom = { name: 'Edit', focus: 45, short: 7, long: 20, interval: 3 }
+
+  it('applies new durations only to ready and future watches', () => {
+    const start = 1_700_000_000_000
+    const initial = initialSession()
+    const prefs = { ...initial.preferences, ...custom, presets: [custom], ring: true }
+    assert.equal(remaining(configure(initial, prefs), start), 45 * 60_000)
+    const running = toggle(initial, start)
+    const paused = toggle(running, start + 5000)
+    assert.deepEqual(configure(paused, prefs).clock, paused.clock)
+    const changed = configure(running, prefs)
+    assert.deepEqual(changed.clock, running.clock)
+    const end = start + 25 * 60_000
+    const next = reconcile(changed, end)
+    assert.equal(next.mode, 'short')
+    assert.equal(remaining(next, end), custom.short * 60_000)
+  })
+
+  it('round-trips the progress ring and custom presets, including legacy defaults', () => {
+    const prefs = { ...initialSession().preferences, ring: true, presets: [custom] }
+    const result = mergeImportedHistory(exportHistoryJson([], prefs))
+    assert.ok(result.ok)
+    assert.deepEqual(result.preferences, prefs)
+    const legacy = { ...prefs, presets: undefined, ring: undefined }
+    assert.deepEqual(decodePreferences(legacy), initialSession().preferences)
+    for (const invalid of [{ name: ' Classic ' }, { name: '' }, { focus: 181 }, { short: 0 }, { interval: 1.5 }]) {
+      assert.equal(decodePreferences({ ...prefs, presets: [{ ...custom, ...invalid }] }), null)
+    }
+    assert.equal(decodePreferences({ ...prefs, presets: [custom, { ...custom, name: 'EDIT' }] }), null)
   })
 })

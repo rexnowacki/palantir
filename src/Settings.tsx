@@ -1,7 +1,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { MacSettings } from './MacSettings'
 import { previewBell, requestNotificationPermission } from './bell'
 import { spotifyAvailable } from './SpotifyRow'
-import { defaults, labels, modes, normalizeTag, type Preferences } from './timer'
+import { defaults, labels, modes, normalizeTag, standardPresets, validPreset, type Preferences } from './timer'
 
 type Props = {
   saved: Preferences
@@ -20,8 +21,23 @@ export function Settings({ saved, hidden = false, onClose, onSave, onOpenChronic
   const [newTag, setNewTag] = useState('')
   const [notifyNote, setNotifyNote] = useState('')
 
+  const [presetName, setPresetName] = useState('')
+  const presets = [...standardPresets, ...draft.presets]
+  const preset = { name: presetName.trim(), focus: Number(durations[0]), short: Number(durations[1]),
+    long: Number(durations[2]), interval: draft.interval }
+  const matching = presets.find(p => p.name.toLowerCase() === preset.name.toLowerCase())
+  const editable = matching && draft.presets.includes(matching)
+  const canSavePreset = validPreset(preset) && (matching ? editable : draft.presets.length < 16)
+  function savePreset() {
+    if (!canSavePreset) return
+    const next = matching ? draft.presets.map(p => p === matching ? preset : p) : [...draft.presets, preset]
+    setDraft({ ...draft, presets: next })
+    setPresetName(preset.name)
+  }
+
   function restore() {
-    setDraft({ ...defaults, tags: [...defaults.tags] })
+    setPresetName('')
+    setDraft({ ...defaults, presets: draft.presets, tags: [...defaults.tags] })
     setDurations(modes.map(mode => String(defaults[mode])))
     setNewTag('')
     setNotifyNote('')
@@ -100,6 +116,18 @@ export function Settings({ saved, hidden = false, onClose, onSave, onOpenChronic
           </div>
           <button className="close" type="button" onClick={onClose} aria-label="Close settings">×</button>
         </header>
+        <label className="setting-row">Timer preset
+          <select value="" onChange={e => {
+            const selected = presets.find(p => p.name === e.target.value)
+            if (!selected) return
+            setDraft({ ...draft, interval: selected.interval })
+            setDurations(modes.map(m => String(selected[m])))
+            setPresetName(draft.presets.includes(selected) ? selected.name : '')
+          }}>
+            <option value="" disabled>Load preset…</option>
+            {presets.map(p => <option key={p.name} value={p.name}>{p.name} · {p.focus}/{p.short}/{p.long} × {p.interval}</option>)}
+          </select>
+        </label>
         <div className="durations">
           {modes.map((mode, i) => (
             <div className="duration" key={mode}>
@@ -124,6 +152,21 @@ export function Settings({ saved, hidden = false, onClose, onSave, onOpenChronic
             {Array.from({ length: 12 }, (_, i) => <option key={i} value={i + 1}>{i + 1} focus {i === 0 ? 'session' : 'sessions'}</option>)}
           </select>
         </label>
+        <div className="setting-tags">
+          <div className="tag-editor-add">
+            <input type="text" placeholder="Name this preset" aria-label="Preset name" maxLength={32} value={presetName}
+              onChange={e => setPresetName(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); savePreset() } }} />
+            <button type="button" className="tag-add-btn" disabled={!canSavePreset}
+              onClick={savePreset}>{editable ? 'Update' : 'Add'}</button>
+            {editable && <button className="restore" type="button" onClick={() => {
+              setDraft({ ...draft, presets: draft.presets.filter(p => p !== matching) })
+              setPresetName('')
+            }}>Delete</button>}
+          </div>
+          <span className="setting-tags-hint">{matching && !editable ? 'Choose a different name for a custom preset.' :
+            'Save changes to keep presets. Active timers keep their current duration.'}</span>
+        </div>
         {(['autoBreak', 'autoFocus'] as const).map(key => (
           <label className="setting-row" key={key}>
             {key === 'autoBreak' ? 'Auto-start breaks' : 'Auto-start focus sessions'}
@@ -163,6 +206,10 @@ export function Settings({ saved, hidden = false, onClose, onSave, onOpenChronic
             <option value="orb">Seeing stone</option><option value="staff">Wizard staff</option>
           </select>
         </label>
+        <label className="setting-row">Orb progress ring
+          <input type="checkbox" role="switch" checked={draft.ring} onChange={e => setDraft({ ...draft, ring: e.target.checked })} />
+        </label>
+        <MacSettings />
         <div className="setting-tags">
           <div className="setting-tags-head">
             <label htmlFor="new-tag-input">Task tags</label>

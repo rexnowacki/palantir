@@ -79,10 +79,13 @@
         reply(nil, @"Missing bell timestamp.");
         return;
     }
-    long long end = [rawEnd longLongValue];
+    reply([self ring:payload], nil);
+}
+
+- (NSDictionary *)ring:(NSDictionary *)payload {
+    long long end = [payload[@"end"] longLongValue];
     if (end == _lastEnd) {
-        reply(@{@"played": @NO, @"notified": @NO, @"duplicate": @YES}, nil);
-        return;
+        return @{@"played": @NO, @"notified": @NO, @"duplicate": @YES};
     }
     _lastEnd = end;
 
@@ -96,7 +99,7 @@
         [self postNotificationIfAuthorizedWithEnd:end title:title body:body];
     }
 
-    reply(@{@"played": @(played), @"notified": @(notify)}, nil);
+    return @{@"played": @(played), @"notified": @(notify)};
 }
 
 @end

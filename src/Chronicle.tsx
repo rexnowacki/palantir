@@ -12,6 +12,7 @@ import {
   type HourBucket,
 } from './analytics'
 import {
+  backupEntries,
   dayKeyFromDate,
   deleteHistoryEntry,
   exportHistoryJson,
@@ -41,6 +42,7 @@ function getExportBridge(): ExportBridge | undefined {
 
 type Props = {
   entries: SessionEntry[]
+  unavailable: boolean
   corruptRaw?: string | null
   preferences: Preferences
   onRestorePreferences: (prefs: Preferences) => void
@@ -81,7 +83,7 @@ function msUntilNextMidnight(now: number): number {
   return Math.max(1000, next - now)
 }
 
-export function Chronicle({ entries, corruptRaw = null, preferences, onRestorePreferences, onClose }: Props) {
+export function Chronicle({ entries, corruptRaw = null, unavailable, preferences, onRestorePreferences, onClose }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const heatmapScrollRef = useRef<HTMLDivElement>(null)
@@ -107,6 +109,7 @@ export function Chronicle({ entries, corruptRaw = null, preferences, onRestorePr
   const [deletedUndo, setDeletedUndo] = useState<SessionEntry | null>(null)
   const [ledgerMessage, setLedgerMessage] = useState('')
 
+  const [recovery, setRecovery] = useState<{ name: string; text: string; original: string } | null>(null)
   const [exporting, setExporting] = useState(false)
   const [ioMessage, setIoMessage] = useState('')
   const [ioError, setIoError] = useState(false)
@@ -219,9 +222,15 @@ export function Chronicle({ entries, corruptRaw = null, preferences, onRestorePr
   }
 
   async function handleExport() {
-    const json = exportHistoryJson(entries, preferences)
+    const saved = backupEntries()
+    if (!saved) {
+      setIoError(true)
+      setIoMessage('Cannot make a full backup. Check access to the Chronicle and pending sessions.')
+      return
+    }
+    const json = exportHistoryJson(saved, preferences)
     const filename = `palantir-backup-${dayKeyFromDate(new Date())}.json`
-    const count = `${entries.length} ${entries.length === 1 ? 'session' : 'sessions'}`
+    const count = `${saved.length} ${saved.length === 1 ? 'session' : 'sessions'}`
     await saveTextFile(
       filename,
       json,
@@ -243,46 +252,11 @@ export function Chronicle({ entries, corruptRaw = null, preferences, onRestorePr
     const reader = new FileReader()
     reader.onload = () => {
       const text = typeof reader.result === 'string' ? reader.result : ''
-      const result = mergeImportedHistory(text)
-      if (!result.ok) {
-        setIoError(true)
-        if (result.reason === 'storage') {
-          setIoMessage('Could not save imported sessions to local storage.')
-        } else if (result.reason === 'corrupt') {
-          setIoMessage('Saved Chronicle is unreadable and was preserved untouched. Recover it before importing.')
-        } else if (result.rejected && result.rejected > 0) {
-          setIoMessage(`Could not import file (${result.rejected} invalid ${result.rejected === 1 ? 'entry' : 'entries'} rejected).`)
-        } else {
-          setIoMessage('Could not read that chronicle file.')
-        }
-        return
-      }
-
-      if (result.preferences) {
-        onRestorePreferences(result.preferences)
-      }
-
-      const details: string[] = []
-      if (result.duplicates > 0) details.push(`${result.duplicates} ${result.duplicates === 1 ? 'duplicate' : 'duplicates'}`)
-      if (result.rejected > 0) details.push(`${result.rejected} rejected`)
-      if (result.preferencesRejected) details.push('invalid settings skipped')
-      const prefsNote = result.preferences ? ' and restored settings' : ''
-
-      if (result.added > 0) {
-        details.push(`${result.total} total`)
-        setIoError(false)
-        setIoMessage(`Inscribed ${result.added} new ${result.added === 1 ? 'session' : 'sessions'}${prefsNote} (${details.join(', ')}).`)
-      } else if (result.preferences) {
-        setIoError(false)
-        setIoMessage(details.length > 0
-          ? `Restored settings (${details.join(', ')}).`
-          : 'Restored settings from backup (all sessions already recorded).')
-      } else if (result.rejected > 0) {
-        setIoError(true)
-        setIoMessage(`No new sessions added (${details.join(', ')}).`)
+      if (corruptRaw !== null) {
+        setRecovery({ name: file.name, text, original: corruptRaw })
+        setIoMessage('')
       } else {
-        setIoError(false)
-        setIoMessage('All entries in that file are already recorded.')
+        applyImport(text)
       }
     }
     reader.onerror = () => {
@@ -290,6 +264,52 @@ export function Chronicle({ entries, corruptRaw = null, preferences, onRestorePr
       setIoMessage('Could not read that chronicle file.')
     }
     reader.readAsText(file)
+  }
+
+  function applyImport(text: string, original?: string) {
+    const result = mergeImportedHistory(text, original)
+    if (!result.ok) {
+      setIoError(true)
+      if (result.reason === 'storage') {
+        setIoMessage('Could not save imported sessions to local storage.')
+      } else if (result.reason === 'changed') {
+        setIoMessage('Chronicle changed while choosing a backup. Choose the file again.')
+      } else if (result.reason === 'corrupt') {
+        setIoMessage('Saved Chronicle is unreadable and was preserved untouched. Recover it before importing.')
+      } else if (result.rejected && result.rejected > 0) {
+        setIoMessage(`Could not import file (${result.rejected} invalid ${result.rejected === 1 ? 'entry' : 'entries'} rejected). Check timestamps and active durations.`)
+      } else {
+        setIoMessage(original !== undefined ? 'Choose a valid Palantir v1 or v2 backup.' : 'Could not read that chronicle file.')
+      }
+      return
+    }
+    if (result.preferences) {
+      onRestorePreferences(result.preferences)
+    }
+    const details: string[] = []
+    if (result.duplicates > 0) details.push(`${result.duplicates} ${result.duplicates === 1 ? 'duplicate' : 'duplicates'}`)
+    if (result.rejected > 0) details.push(`${result.rejected} rejected`)
+    if (result.preferencesRejected) details.push('invalid settings skipped')
+    const prefsNote = result.preferences ? ' and restored settings' : ''
+    if (original !== undefined) {
+      setIoError(false)
+      setIoMessage(`Recovered ${result.total} sessions${prefsNote}. A local copy of the unreadable data was saved.`)
+    } else if (result.added > 0) {
+      details.push(`${result.total} total`)
+      setIoError(false)
+      setIoMessage(`Inscribed ${result.added} new ${result.added === 1 ? 'session' : 'sessions'}${prefsNote} (${details.join(', ')}).`)
+    } else if (result.preferences) {
+      setIoError(false)
+      setIoMessage(details.length > 0
+        ? `Restored settings (${details.join(', ')}).`
+        : 'Restored settings from backup (all sessions already recorded).')
+    } else if (result.rejected > 0) {
+      setIoError(true)
+      setIoMessage(`No new sessions added (${details.join(', ')}).`)
+    } else {
+      setIoError(false)
+      setIoMessage('All entries in that file are already recorded.')
+    }
   }
 
   function startEdit(entry: SessionEntry) {
@@ -483,12 +503,30 @@ export function Chronicle({ entries, corruptRaw = null, preferences, onRestorePr
           <button className="close" type="button" onClick={onClose} aria-label="Close chronicle">×</button>
         </header>
 
+        {unavailable && (
+          <div className="corrupt-banner" role="alert">
+            Chronicle storage is unavailable. Totals may be incomplete. Full backups require storage access.
+          </div>
+        )}
         {corruptRaw && (
           <div className="corrupt-banner" role="alert">
             <span>Saved Chronicle data could not be read and has been preserved untouched to prevent data loss.</span>
             <button type="button" className="restore" onClick={() => { void handleRecoverRaw() }} disabled={exporting}>
               Export raw data
             </button>
+            {recovery && recovery.original === corruptRaw ? (
+              <>
+                <span>Restore {recovery.name}? This saves a local copy of unreadable data, replaces the Chronicle, includes pending sessions and applies any backed-up settings.</span>
+                <button type="button" className="restore" onClick={() => setRecovery(null)}>Cancel</button>
+                <button type="button" className="restore" onClick={() => {
+                  setRecovery(null)
+                  applyImport(recovery.text, recovery.original)
+                }}>Confirm restore</button>
+              </>
+            ) : (
+              <button type="button" className="restore" onClick={() => fileRef.current?.click()}>Restore from backup</button>
+            )}
+            {ioError && ioMessage && <span>{ioMessage}</span>}
           </div>
         )}
 
@@ -1008,11 +1046,11 @@ export function Chronicle({ entries, corruptRaw = null, preferences, onRestorePr
 
         <footer className="chronicle-footer">
           <div className="chronicle-io">
-            <button type="button" className="restore" onClick={() => { void handleExport() }} disabled={exporting}>
+            <button type="button" className="restore" onClick={() => { void handleExport() }} disabled={exporting || !!corruptRaw}>
               Export backup
             </button>
             <span className="io-dot" aria-hidden="true">·</span>
-            <button type="button" className="restore" onClick={() => fileRef.current?.click()}>
+            <button type="button" className="restore" disabled={!!corruptRaw} onClick={() => fileRef.current?.click()}>
               Import JSON
             </button>
             <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={handleImportFile} />

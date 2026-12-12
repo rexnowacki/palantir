@@ -4,7 +4,8 @@ import { listenForBell, requestBell } from './bell'
 import { flushPendingEntries, getPendingEntries, recordCompletedSession, subscribeHistory } from './history'
 import { stepSessionSync } from './sessionSync'
 
-type StatusPayload = { status: string; mode: string; label: string; end: number; remaining: number; task: string }
+type StatusPayload = { status: string; mode: string; label: string; end: number; remaining: number; task: string
+  completed: number; interval: number; sound: boolean; notify: boolean; body: string }
 type StatusBridge = { postMessage(payload: StatusPayload): void }
 
 function getStatusBridge(): StatusBridge | undefined {
@@ -14,8 +15,8 @@ function getStatusBridge(): StatusBridge | undefined {
 }
 
 const key = 'palantir.session.v1'
-function read(): string | null {
-  try { return localStorage.getItem(key) } catch { return null }
+function read(): string | null | undefined {
+  try { return localStorage.getItem(key) } catch { return undefined }
 }
 function write(text: string): boolean {
   try {
@@ -36,12 +37,13 @@ function historyMessageFor(status: 'error' | 'corrupt', pendingCount: number): s
 }
 
 export function useSession(pinned: Window | null) {
-  const [session, setSession] = useState(() => decode(read()) ?? initialSession())
+  const [initialRaw] = useState(() => read() ?? null)
+  const [session, setSession] = useState(() => decode(initialRaw) ?? initialSession())
   const [now, setNow] = useState(Date.now)
   const [historyError, setHistoryError] = useState('')
   const [sessionError, setSessionError] = useState('')
   const current = useRef(session)
-  const lastRead = useRef(read())
+  const lastRead = useRef(initialRaw)
   const pendingWrite = useRef(false)
 
   const retryPendingHistory = useCallback(() => {
@@ -156,7 +158,7 @@ export function useSession(pinned: Window | null) {
   useEffect(() => {
     const pinnedDocument = pinned?.document
     const sync = () => {
-      if (!document.hidden || (pinnedDocument && !pinnedDocument.hidden)) {
+      if (getStatusBridge() || !document.hidden || (pinnedDocument && !pinnedDocument.hidden)) {
         update()
         retryPendingHistory()
       }
@@ -194,7 +196,7 @@ export function useSession(pinned: Window | null) {
     // still ring at the actual deadline. Recheck for edits in another window.
     const alarm = window.setTimeout(() => {
       if (!document.hidden) return
-      const latest = pendingWrite.current ? current.current : decode(read()) ?? current.current
+      const latest = pendingWrite.current ? current.current : decode(read() ?? null) ?? current.current
       if ((latest.preferences.bell || latest.preferences.notifications) && latest.clock.status === 'running' && latest.clock.end === deadline) {
         const settled = reconcile(latest, deadline)
         requestBell(deadline, {
@@ -223,8 +225,13 @@ export function useSession(pinned: Window | null) {
       end: session.clock.status === 'running' ? session.clock.end : 0,
       remaining: session.clock.status === 'running' ? Math.max(0, session.clock.end - Date.now()) : session.clock.remaining,
       task: session.task.trim(),
+      completed: session.completed,
+      interval: session.preferences.interval,
+      sound: session.preferences.bell,
+      notify: session.preferences.notifications,
+      body: deadline === null ? '' : transitionMessage(reconcile(session, deadline)),
     })
-  }, [session.clock, session.mode, session.task])
+  }, [session, deadline])
 
   return { session, now, left: remaining(session, now), historyError, sessionError, update, completeEarly }
 }

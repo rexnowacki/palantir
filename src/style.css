@@ -840,3 +840,42 @@ body:has(.mini-stage) { min-width: 0; }
   .ledger-row { grid-template-columns: 74px minmax(0, 1fr) auto; }
   .ledger-time { grid-column: 2 / -1; justify-self: start; margin-top: -4px; }
 }
+
+/* The light moves independently of the artwork and the countdown. */
+.stone { display: block; aspect-ratio: 1; }
+.stone img { display: block; width: 100%; height: 100%; }
+.stone-ring { position: absolute; inset: -2%; width: 104%; stroke-width: 1.15; }
+.stone::before, .stone-flash {
+  content: ""; position: absolute; inset: 8%; border-radius: 50%; opacity: 0;
+  box-shadow: 0 0 2.4em 1em var(--gold); pointer-events: none;
+}
+.stone.resting::before { box-shadow: 0 0 2.5em 1em var(--order-blue); }
+@media (prefers-reduced-motion: no-preference) {
+  .stone.focusing::before { animation: glimmer 7s ease-in-out infinite alternate; }
+  .stone.resting::before { animation: glimmer 4s ease-in-out infinite alternate; }
+  .stone-flash { animation: toll 2.6s ease-out; }
+}
+@keyframes glimmer { from { opacity: .06; } to { opacity: .36; } }
+@keyframes toll { 0% { opacity: .8; } 100% { opacity: 0; transform: scale(1.2); } }
+.zen-open, .zen-exit {
+  display: inline-flex; align-items: center; gap: 7px; color: var(--muted);
+  min-height: 44px; border-radius: 2rem; padding: 0 12px; font-weight: 550;
+}
+.zen-open { justify-self: start; }
+.zen-open:hover, .zen-exit:hover { color: var(--ink); background: var(--surface); }
+.zen-view { min-height: 100svh; display: grid; justify-items: center; align-content: center; gap: 4vmin; }
+.zen-stone { padding: 0; border-radius: 50%; }
+.zen-orb { position: relative; width: min(54vw, 42svh, 420px); }
+.zen-view .countdown { font-size: min(23vw, 19svh, 11rem); margin: 0; }
+.zen-exit { position: absolute; top: 1rem; right: 1rem; }
+@media (hover: hover) {
+  .zen-exit { opacity: 0; }
+  .zen-exit:hover, .zen-exit:focus-visible, .zen-view:has(.zen-stone:hover) .zen-exit { opacity: 1; }
+}
+.setting-row select { max-width: 58%; text-overflow: ellipsis; }
+.mac-settings { border-top: 1px solid var(--line); padding: 12px 0; }
+.mac-settings summary { cursor: pointer; font-weight: 600; }
+.mac-settings p { margin: 8px 0; }
+@media (max-width: 480px) {
+  .zen-open { padding: 0 4px; font-size: .86rem; gap: 3px; }
+}

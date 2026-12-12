@@ -19,20 +19,22 @@ export function stepSessionSync(
   state: SessionSyncState,
   options: {
     time: number
-    read: () => string | null
+    read: () => string | null | undefined
     write: (raw: string) => boolean
     change?: (session: Session, time: number) => Session
   },
 ): SessionSyncStep {
   const { time, read, write, change } = options
-  const stored = read()
+  // Only a successful read can change the baseline for detecting another window's edits.
+  const observed = read()
+  const stored = observed === undefined ? state.lastRead : observed
   const local = state.current
 
   let latest: Session
   if (stored === state.lastRead) {
     latest = local
   } else if (state.pendingWrite && stored === null) {
-    // Storage read failed or returned empty while a local save is pending; keep live state.
+    // Storage returned empty while a local save is pending; keep live state.
     latest = local
   } else {
     latest = decode(stored) ?? local

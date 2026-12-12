@@ -38,6 +38,19 @@ When a session ends, a bronze bell tolls and your completed time is inscribed in
 - **Sleep-safe clock** — Tracks deadlines rather than blind ticks, so waking your Mac reconciles cleanly without inventing unattended sessions.
 - **Optional auto-start** — Choose whether breaks or focus sessions begin automatically or wait for your hand.
 
+### Everyday controls
+
+- **Menu bar** — Click the timer to open the native popover. Check your task, remaining time, and completed sessions, start or pause a watch, reset it, open the mini-player, or reach the Chronicle, Settings, and Quit.
+- **Timer presets** — Load Classic, Deep work, or Quick start in Settings. To make your own, set the durations and cycle length, enter a name, choose **Add**, then **Save changes**. Load a custom preset to update or delete it. Presets apply to ready and future timers. Running and paused watches keep their duration.
+- **Zen mode** — Press `Z` or click **Zen** for just the stone and countdown. Click the stone or press Space to start or pause. Press Escape or `Z` to return.
+- **Orb progress** — Enable **Orb progress ring** in Settings to see the time remaining. The stone glows gold during focus and blue during rest. The glow and completion pulse respect Reduce Motion.
+
+Open **Settings → Mac & global shortcuts** to configure this Mac. These controls take effect immediately and are excluded from portable backups. All are off by default.
+
+- **Launch at login** starts the app when you sign in. If macOS requests approval, allow palantir under **System Settings → General → Login Items**.
+- **Menu bar only** hides the Dock icon and opens with the main window closed on subsequent launches. Click the menu bar timer and choose **Show timer** to bring the window back.
+- **Global shortcuts** use Option + Shift + Command and a number from 1 to 9 for start/pause, reset, mini-player, or show timer. If registration fails, your previous binding stays active. Choose **Off** for one action or **Disable all shortcuts**.
+
 ### Floating Mini-Player
 - Pop out a compact **320×320 orb tile** that floats above your workspace and follows you across macOS Spaces and full-screen apps.
 - Shows the countdown, play/pause, current mode, and (if enabled) compact Spotify controls.
@@ -49,8 +62,8 @@ Every completed session is saved locally and visualized inside **The Chronicle**
 - **Year of the Seeing Stone** — A 52-week focus activity heatmap.
 - **Hours & Rest** — Stacked focus vs. break bar charts across `7D`, `30D`, `1Y`, and `All`.
 - **Watches of the Day** — A 24-hour rhythm chart from Midnight through Dawn, Noon, and Dusk showing your peak hours.
-- **Unbroken Watch & Daily Measure** — Today's focus, current and longest day streaks, 30-day active daily average, and rest ratio.
-- **Search, Correct & Full Local Backup** — Search entries by task, tag, or date, edit typos or undo accidental deletes inline, inspect every chart with keyboard arrows or collapsible data tables, and **Export / Import** versioned backups (preserving both Chronicle history and all settings) natively via macOS Save/Open panels.
+- **Unbroken Watch & Daily Measure** — Today's focus, current and longest day streaks, 30-day active daily average, and rest ratio. Each local day with active focus time counts toward your streak. A session crossing midnight can count toward two days, but its completion counts only on the day it ends. Paused time earns no credit.
+- **Search, Correct & Full Local Backup** — Search entries by task, tag, or date, edit typos or undo accidental deletes inline, inspect every chart with keyboard arrows or collapsible data tables, and **Export / Import** versioned backups (preserving Chronicle history, presets, and portable timer settings) natively via macOS Save/Open panels.
 
 As your focus hours accumulate, you gain levels and ascend through the **Orders of the Istari**:
 
@@ -125,7 +138,13 @@ xattr -dr com.apple.quarantine /Applications/palantir.app
 
 ## Privacy & Local Storage
 
-`palantir` keeps your active timer state, preferences, and full Chronicle history locally on your machine in the app's WebKit data store (`~/Library/WebKit/local.palantir.timer`). There are no accounts, no analytics, and no telemetry. If you turn on **Show Spotify**, the app loads the current track's album cover image over HTTPS from Spotify's image servers. Use **Export JSON** inside *The Chronicle* whenever you want a backup.
+`palantir` keeps your active timer state, preferences, and full Chronicle history locally on your machine in the app's WebKit data store (`~/Library/WebKit/local.palantir.timer`). There are no accounts, no analytics, and no telemetry. If you turn on **Show Spotify**, the app loads the current track's album cover image over HTTPS from Spotify's image servers. Use **Export backup** inside *The Chronicle* to save history, pending completions, and settings. If storage is unavailable, the app warns you that it cannot create a full backup.
+
+### Restoring the Chronicle
+
+Use **Import JSON** to merge a backup with readable history. Existing sessions are kept, duplicate IDs are skipped, and valid backup settings are applied. The import reports rejected entries, including those whose active segments overlap or disagree with the recorded duration.
+
+If the Chronicle is unreadable, use **Export raw data** to keep a separate copy. Choose **Restore from backup**, select a Palantir v1 or v2 backup, then choose **Confirm restore** or **Cancel**. Recovery saves the damaged data locally before replacing it and includes queued completions once. If validation or saving fails, the original stays in place.
 
 ---
 
@@ -149,6 +168,6 @@ If you build locally and want quick shortcuts to your local `palantir.app`, run 
 Pushing a version tag triggers `.github/workflows/release.yml`, which builds the universal `palantir.zip`, creates a GitHub Release, and updates `Casks/palantir.rb` on `main` automatically:
 
 ```zsh
-git tag v1.0.1
-git push origin v1.0.1
+git tag v1.3.0
+git push origin v1.3.0
 ```

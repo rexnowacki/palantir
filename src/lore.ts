@@ -106,7 +106,9 @@ export function levelFromHours(hours: number): number {
 export function computeStreaks(entries: SessionEntry[], now: number): { current: number; longest: number } {
   const days = new Set<string>()
   for (const e of entries) {
-    if (e.mode === 'focus') days.add(localDayKey(e.endedAt))
+    if (e.mode === 'focus') {
+      for (const slice of splitEntryByLocalDay(e)) days.add(slice.key)
+    }
   }
   if (days.size === 0) return { current: 0, longest: 0 }
 
@@ -128,7 +130,8 @@ export function computeStreaks(entries: SessionEntry[], now: number): { current:
   const today = new Date(now)
   today.setHours(12, 0, 0, 0)
   const todayKey = dayKeyFromDate(today)
-  const yesterday = new Date(today.getTime() - 86_400_000)
+  const yesterday = new Date(today)
+  yesterday.setDate(yesterday.getDate() - 1)
   const yesterdayKey = dayKeyFromDate(yesterday)
 
   let cursor: Date | null = null
@@ -138,7 +141,7 @@ export function computeStreaks(entries: SessionEntry[], now: number): { current:
   let current = 0
   while (cursor && days.has(dayKeyFromDate(cursor))) {
     current++
-    cursor = new Date(cursor.getTime() - 86_400_000)
+    cursor.setDate(cursor.getDate() - 1)
   }
 
   return { current, longest }

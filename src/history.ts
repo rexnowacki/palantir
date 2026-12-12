@@ -28,7 +28,7 @@ export type ImportResult =
       preferences?: Preferences
       preferencesRejected?: boolean
     }
-  | { ok: false; reason: 'invalid' | 'storage' | 'corrupt'; rejected?: number }
+  | { ok: false; reason: 'invalid' | 'storage' | 'corrupt' | 'changed'; rejected?: number }
 
 export type HistoryReadResult =
   | { status: 'ok'; entries: SessionEntry[]; raw: string | null }
@@ -73,6 +73,23 @@ function isValidEntry(raw: unknown): raw is SessionEntry {
   if (e.tag !== undefined && typeof e.tag !== 'string') return false
   if (e.segments !== undefined && !isValidSegments(e.segments)) return false
   if (e.early !== undefined && typeof e.early !== 'boolean') return false
+  return validTimeline({ startedAt: e.startedAt, endedAt: e.endedAt, durationMs: e.durationMs, segments: e.segments })
+}
+
+function validTimeline(e: Pick<SessionEntry, 'startedAt' | 'endedAt' | 'durationMs' | 'segments'>): boolean {
+  if (!Number.isFinite(new Date(e.startedAt).getTime()) || !Number.isFinite(new Date(e.endedAt).getTime()) ||
+      e.endedAt - e.startedAt < e.durationMs) return false
+  // Older watches may span pauses without recording their individual segments.
+  if (e.segments !== undefined) {
+    let previousEnd = e.startedAt
+    let active = 0
+    for (const [start, end] of e.segments) {
+      if (start < previousEnd || end > e.endedAt) return false
+      active += end - start
+      previousEnd = end
+    }
+    if (active !== e.durationMs) return false
+  }
   return true
 }
 
@@ -127,9 +144,13 @@ export function decodeHistory(raw: string | null): SessionEntry[] {
 }
 
 export function inspectStoredHistory(): HistoryReadResult {
+  return inspectList(HISTORY_KEY)
+}
+
+function inspectList(key: string): HistoryReadResult {
   let raw: string | null
   try {
-    raw = localStorage.getItem(HISTORY_KEY)
+    raw = localStorage.getItem(key)
   } catch {
     return { status: 'unavailable' }
   }
@@ -157,13 +178,20 @@ export function inspectStoredHistory(): HistoryReadResult {
   return { status: 'ok', entries: valid, raw }
 }
 
-function preserveCorruptHistory(raw: string) {
+function preserveCorruptHistory(raw: string): boolean {
   try {
-    if (!localStorage.getItem(CORRUPT_BACKUP_KEY)) {
-      localStorage.setItem(CORRUPT_BACKUP_KEY, raw)
+    // Never replace an earlier recovery copy, even after a second corruption.
+    for (let i = 0; ; i++) {
+      const key = i ? CORRUPT_BACKUP_KEY + '.' + i : CORRUPT_BACKUP_KEY
+      const previous = localStorage.getItem(key)
+      if (previous === raw) return true
+      if (previous === null) {
+        localStorage.setItem(key, raw)
+        return true
+      }
     }
   } catch {
-    /* Storage may be unavailable; leave the original HISTORY_KEY untouched. */
+    return false
   }
 }
 
@@ -305,6 +333,14 @@ export function recordCompletedSession(params: {
     ...(params.early ? { early: true } : {}),
   }
 
+  // A clock correction during a pause can put a resumed segment before the prior one.
+  // Keep the measured duration without saving an unreadable timeline.
+  if (!validTimeline(entry)) {
+    delete entry.segments
+    entry.startedAt = entry.endedAt - durationMs
+    if (!isValidEntry(entry)) return 'error'
+  }
+
   const state = inspectStoredHistory()
   if (state.status === 'unavailable') {
     queuePendingEntry(entry)
@@ -405,7 +441,22 @@ export function restoreHistoryEntry(entry: SessionEntry): RecordResult {
   return writeHistory(next) ? 'saved' : 'error'
 }
 
-export function mergeImportedHistory(raw: string): ImportResult {
+function withPending(entries: SessionEntry[]): SessionEntry[] | null {
+  const pending = inspectList(PENDING_KEY)
+  if (pending.status !== 'ok') return null
+  const combined = new Map<string, SessionEntry>()
+  for (const entry of [...entries, ...pending.entries, ...pendingQueue]) {
+    if (!combined.has(entry.id)) combined.set(entry.id, entry)
+  }
+  return [...combined.values()].sort((a, b) => a.endedAt - b.endedAt)
+}
+
+export function backupEntries(): SessionEntry[] | null {
+  const state = inspectStoredHistory()
+  return state.status === 'ok' ? withPending(state.entries) : null
+}
+
+export function mergeImportedHistory(raw: string, recoverRaw?: string): ImportResult {
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
@@ -425,13 +476,22 @@ export function mergeImportedHistory(raw: string): ImportResult {
 
   const state = inspectStoredHistory()
   if (state.status === 'unavailable') return { ok: false, reason: 'storage' }
-  if (state.status === 'corrupt') {
-    preserveCorruptHistory(state.raw)
-    return { ok: false, reason: 'corrupt' }
+  let merged: SessionEntry[]
+  if (recoverRaw !== undefined) {
+    if (state.status !== 'corrupt' || state.raw !== recoverRaw) return { ok: false, reason: 'changed' }
+    const backup = parsed as { app?: unknown; version?: unknown }
+    if (backup.app !== 'palantir' || (backup.version !== 1 && backup.version !== 2) ||
+        preferencesRejected || (backup.version === 2 && !preferences)) {
+      return { ok: false, reason: 'invalid' }
+    }
+    const queued = withPending([])
+    if (!queued) return { ok: false, reason: 'storage' }
+    merged = queued
+  } else {
+    if (state.status === 'corrupt') return { ok: false, reason: 'corrupt' }
+    merged = [...state.entries]
   }
-
-  const seen = new Set(state.entries.map(e => e.id))
-  const merged = [...state.entries]
+  const seen = new Set(merged.map(e => e.id))
   let added = 0
   let duplicates = 0
   let rejected = 0
@@ -450,13 +510,17 @@ export function mergeImportedHistory(raw: string): ImportResult {
     added++
   }
 
-  if (list.length > 0 && added === 0 && duplicates === 0 && !preferences) {
+  if ((recoverRaw !== undefined && rejected > 0) ||
+      (list.length > 0 && added === 0 && duplicates === 0 && !preferences)) {
     return { ok: false, reason: 'invalid', rejected }
   }
 
-  if (added > 0) {
+  if (recoverRaw !== undefined || added > 0) {
+    // Commit backup and queued entries together only after preserving the unreadable data.
+    if (recoverRaw !== undefined && !preserveCorruptHistory(recoverRaw)) return { ok: false, reason: 'storage' }
     merged.sort((a, b) => a.endedAt - b.endedAt)
     if (!writeHistory(merged)) return { ok: false, reason: 'storage' }
+    if (recoverRaw !== undefined) clearPendingEntries()
   }
 
   return {

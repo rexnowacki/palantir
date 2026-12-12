@@ -2,6 +2,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <WebKit/WebKit.h>
 #import "Bell.h"
+#import "MacSettings.h"
 #import "Export.h"
 #import "Spotify.h"
 
@@ -18,10 +19,16 @@ static NSString *FormatCountdownMs(double ms) {
 @property(strong) NSWindow *miniWindow;
 @property(strong) NSURL *page;
 @property(strong) NSStatusItem *statusItem;
-@property(strong) NSMenuItem *statusSummaryItem;
-@property(strong) NSMenuItem *statusToggleItem;
-@property(strong) NSMenuItem *statusResetItem;
-@property(strong) NSMenuItem *statusMiniItem;
+@property(strong) NSPopover *popover;
+@property(strong) NSTextField *clockLabel;
+@property(strong) NSTextField *taskLabel;
+@property(strong) NSTextField *cycleLabel;
+@property(strong) NSProgressIndicator *cycle;
+@property(strong) NSButton *statusToggle;
+@property(strong) NSButton *statusMini;
+@property(strong) NativeBell *bell;
+@property(copy) NSDictionary *statusPayload;
+@property(strong) NSTimer *deadlineTimer;
 @property(strong) NSTimer *statusTickTimer;
 @property(copy) NSString *timerStatus;
 @property(copy) NSString *timerModeLabel;
@@ -47,7 +54,16 @@ static NSString *FormatCountdownMs(double ms) {
         contentWorld:WKContentWorld.pageWorld name:@"palantirSpotify"];
     [configuration.userContentController addScriptMessageHandlerWithReply:[[ChronicleExport alloc] initWithPage:self.page]
         contentWorld:WKContentWorld.pageWorld name:@"palantirExport"];
-    [configuration.userContentController addScriptMessageHandlerWithReply:[[NativeBell alloc] initWithPage:self.page]
+    __weak typeof(self) weakSelf = self;
+    MacSettings *settings = [[MacSettings alloc] initWithPage:self.page command:^(NSString *action) {
+        if ([action isEqual:@"show"]) [weakSelf showMainWindow:nil];
+        else if ([action isEqual:@"mini"]) [weakSelf menuToggleMini:nil];
+        else [weakSelf sendCommand:action];
+    }];
+    [configuration.userContentController addScriptMessageHandlerWithReply:settings
+        contentWorld:WKContentWorld.pageWorld name:@"palantirMac"];
+    self.bell = [[NativeBell alloc] initWithPage:self.page];
+    [configuration.userContentController addScriptMessageHandlerWithReply:self.bell
         contentWorld:WKContentWorld.pageWorld name:@"palantirBell"];
     [configuration.userContentController addScriptMessageHandler:self
         contentWorld:WKContentWorld.pageWorld name:@"palantirStatus"];
@@ -56,8 +72,9 @@ static NSString *FormatCountdownMs(double ms) {
     self.timerWebView = timer;
     self.timerWindow = [self windowForView:timer mini:NO];
     [timer loadFileURL:self.page allowingReadAccessToURL:self.page.URLByDeletingLastPathComponent];
-    [self.timerWindow makeKeyAndOrderFront:nil];
-    [NSApp activateIgnoringOtherApps:YES];
+    [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(didWake:)
+        name:NSWorkspaceDidWakeNotification object:nil];
+    if (![MacSettings menuOnly]) [self showMainWindow:nil];
 }
 
 - (void)setupMainMenu {
@@ -122,45 +139,80 @@ static NSString *FormatCountdownMs(double ms) {
     button.image = icon;
     button.imagePosition = NSImageLeft;
 
-    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"palantir"];
-    menu.autoenablesItems = NO;
+    button.target = self;
+    button.action = @selector(togglePopover:);
+    self.popover = [[NSPopover alloc] init];
+    self.popover.behavior = NSPopoverBehaviorTransient;
+    NSViewController *controller = [[NSViewController alloc] init];
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 316, 258)];
+    controller.view = view;
+    self.popover.contentViewController = controller;
 
-    self.statusSummaryItem = [[NSMenuItem alloc] initWithTitle:@"Focus · Ready" action:nil keyEquivalent:@""];
-    self.statusSummaryItem.enabled = NO;
-    [menu addItem:self.statusSummaryItem];
-    [menu addItem:[NSMenuItem separatorItem]];
+    NSImageView *orb = [[NSImageView alloc] initWithFrame:NSMakeRect(14, 168, 78, 78)];
+    NSURL *url = [NSBundle.mainBundle URLForResource:@"orb" withExtension:@"webp" subdirectory:@"site/media"];
+    if (url) orb.image = [[NSImage alloc] initWithContentsOfURL:url];
+    orb.imageScaling = NSImageScaleProportionallyUpOrDown;
+    [view addSubview:orb];
+    self.clockLabel = [NSTextField labelWithString:@""];
+    self.clockLabel.frame = NSMakeRect(104, 175, 202, 48);
+    self.clockLabel.font = [NSFont monospacedDigitSystemFontOfSize:38 weight:NSFontWeightMedium];
+    [view addSubview:self.clockLabel];
+    self.cycleLabel = [NSTextField labelWithString:@""];
+    self.cycleLabel.frame = NSMakeRect(105, 223, 200, 18);
+    self.cycleLabel.textColor = NSColor.secondaryLabelColor;
+    [view addSubview:self.cycleLabel];
+    self.cycle = [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(107, 163, 188, 12)];
+    self.cycle.indeterminate = NO;
+    self.cycle.controlSize = NSControlSizeSmall;
+    [self.cycle setAccessibilityLabel:@"Completed focus sessions"];
+    [view addSubview:self.cycle];
+    self.taskLabel = [NSTextField labelWithString:@""];
+    self.taskLabel.frame = NSMakeRect(18, 133, 280, 21);
+    self.taskLabel.alignment = NSTextAlignmentCenter;
+    self.taskLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [view addSubview:self.taskLabel];
 
-    self.statusToggleItem = [[NSMenuItem alloc] initWithTitle:@"Start Focus" action:@selector(menuToggleTimer:) keyEquivalent:@""];
-    self.statusToggleItem.target = self;
-    [menu addItem:self.statusToggleItem];
-
-    self.statusResetItem = [[NSMenuItem alloc] initWithTitle:@"Reset Timer" action:@selector(menuResetTimer:) keyEquivalent:@""];
-    self.statusResetItem.target = self;
-    [menu addItem:self.statusResetItem];
-
-    [menu addItem:[NSMenuItem separatorItem]];
-
-    NSMenuItem *show = [[NSMenuItem alloc] initWithTitle:@"Show palantir" action:@selector(showMainWindow:) keyEquivalent:@""];
-    show.target = self;
-    [menu addItem:show];
-
-    self.statusMiniItem = [[NSMenuItem alloc] initWithTitle:@"Open Mini-Player" action:@selector(menuToggleMini:) keyEquivalent:@""];
-    self.statusMiniItem.target = self;
-    [menu addItem:self.statusMiniItem];
-
-    NSMenuItem *chronicle = [[NSMenuItem alloc] initWithTitle:@"The Chronicle" action:@selector(menuOpenChronicle:) keyEquivalent:@""];
-    chronicle.target = self;
-    [menu addItem:chronicle];
-
-    NSMenuItem *settings = [[NSMenuItem alloc] initWithTitle:@"Settings…" action:@selector(menuOpenSettings:) keyEquivalent:@""];
-    settings.target = self;
-    [menu addItem:settings];
-
-    [menu addItem:[NSMenuItem separatorItem]];
-    [menu addItemWithTitle:@"Quit palantir" action:@selector(terminate:) keyEquivalent:@"q"];
-
-    self.statusItem.menu = menu;
+    self.statusToggle = [self addButton:@"Start" action:@selector(menuToggleTimer:) x:16 y:94 width:180];
+    self.statusToggle.bezelColor = NSColor.controlAccentColor;
+    [self addButton:@"Reset" action:@selector(menuResetTimer:) x:200 y:94 width:100];
+    [self addButton:@"Show timer" action:@selector(showMainWindow:) x:16 y:56 width:136];
+    self.statusMini = [self addButton:@"Mini-player" action:@selector(menuToggleMini:) x:156 y:56 width:144];
+    [self addButton:@"Chronicle" action:@selector(menuOpenChronicle:) x:16 y:15 width:106];
+    [self addButton:@"Settings" action:@selector(menuOpenSettings:) x:126 y:15 width:98];
+    NSButton *quit = [self addButton:@"Quit" action:@selector(terminate:) x:228 y:15 width:72];
+    quit.target = NSApp;
     [self refreshStatusDisplay];
+}
+
+- (NSButton *)addButton:(NSString *)title action:(SEL)action x:(CGFloat)x y:(CGFloat)y width:(CGFloat)width {
+    NSButton *button = [NSButton buttonWithTitle:title target:self action:action];
+    button.frame = NSMakeRect(x, y, width, 32);
+    [self.popover.contentViewController.view addSubview:button];
+    return button;
+}
+
+- (void)togglePopover:(id)sender {
+    if (self.popover.shown) { [self.popover close]; return; }
+    [self refreshStatusDisplay];
+    NSStatusBarButton *button = self.statusItem.button;
+    [self.popover showRelativeToRect:button.bounds ofView:button preferredEdge:NSRectEdgeMinY];
+}
+
+- (void)didWake:(NSNotification *)notification {
+    [self refreshStatusDisplay];
+    [self scheduleDeadline];
+}
+
+- (void)scheduleDeadline {
+    [self.deadlineTimer invalidate];
+    self.deadlineTimer = nil;
+    if (![self.timerStatus isEqual:@"running"] || self.reconciledDeadline) return;
+    NSDate *deadline = [NSDate dateWithTimeIntervalSince1970:self.timerEndMs / 1000.0];
+    __weak typeof(self) weakSelf = self;
+    self.deadlineTimer = [[NSTimer alloc] initWithFireDate:deadline interval:0 repeats:NO block:^(NSTimer *timer) {
+        [weakSelf refreshStatusDisplay];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:self.deadlineTimer forMode:NSRunLoopCommonModes];
 }
 
 - (void)refreshStatusDisplay {
@@ -174,6 +226,8 @@ static NSString *FormatCountdownMs(double ms) {
         leftMs = MAX(0.0, self.timerEndMs - nowMs);
         if (nowMs >= self.timerEndMs && !self.reconciledDeadline) {
             self.reconciledDeadline = YES;
+            // Share the same deduplication gate with both WebKit windows.
+            if (nowMs - self.timerEndMs < 15000) [self.bell ring:self.statusPayload];
             [self sendCommand:@"reconcile"];
         }
     }
@@ -190,17 +244,16 @@ static NSString *FormatCountdownMs(double ms) {
     }
 
     NSString *modeLabel = self.timerModeLabel.length ? self.timerModeLabel : @"Focus";
-    NSString *stateDesc = running ? clockText : (paused ? [NSString stringWithFormat:@"%@ (Paused)", clockText] : @"Ready");
-    NSString *summary = [NSString stringWithFormat:@"%@ · %@", modeLabel, stateDesc];
-    if (self.timerTask.length) {
-        NSString *task = self.timerTask.length > 36 ? [[self.timerTask substringToIndex:35] stringByAppendingString:@"…"] : self.timerTask;
-        summary = [NSString stringWithFormat:@"%@ — %@", summary, task];
-    }
-    self.statusSummaryItem.title = summary;
-    self.statusToggleItem.title = running
-        ? [NSString stringWithFormat:@"Pause %@", modeLabel]
-        : (paused ? [NSString stringWithFormat:@"Resume %@", modeLabel] : [NSString stringWithFormat:@"Start %@", modeLabel]);
-    self.statusMiniItem.title = self.miniWindow ? @"Close Mini-Player" : @"Open Mini-Player";
+    self.clockLabel.stringValue = clockText;
+    NSInteger completed = [self.statusPayload[@"completed"] integerValue];
+    NSInteger total = MAX(1, [self.statusPayload[@"interval"] integerValue]);
+    self.cycleLabel.stringValue = [NSString stringWithFormat:@"%@ · %ld/%ld complete", modeLabel, (long)completed, (long)total];
+    self.cycle.maxValue = total;
+    self.cycle.doubleValue = completed;
+    self.taskLabel.stringValue = self.timerTask.length ? self.timerTask : (running ? @"In progress" : paused ? @"Paused" : @"Ready");
+    self.taskLabel.toolTip = self.timerTask;
+    self.statusToggle.title = running ? @"Pause" : paused ? @"Resume" : [@"Start " stringByAppendingString:modeLabel];
+    self.statusMini.title = self.miniWindow ? @"Close mini-player" : @"Open mini-player";
 }
 
 - (void)syncStatusTimer {
@@ -229,7 +282,9 @@ static NSString *FormatCountdownMs(double ms) {
     double endMs = [payload[@"end"] isKindOfClass:NSNumber.class] ? [payload[@"end"] doubleValue] : 0.0;
     double remMs = [payload[@"remaining"] isKindOfClass:NSNumber.class] ? [payload[@"remaining"] doubleValue] : 0.0;
 
-    if (fabs(endMs - self.timerEndMs) > 1.0 || ![status isEqualToString:@"running"]) {
+    self.statusPayload = payload;
+    BOOL changed = endMs != self.timerEndMs || ![status isEqual:self.timerStatus];
+    if (changed) {
         self.reconciledDeadline = NO;
     }
     self.timerStatus = status;
@@ -238,6 +293,7 @@ static NSString *FormatCountdownMs(double ms) {
     self.timerEndMs = endMs;
     self.timerRemainingMs = remMs;
 
+    if (changed) [self scheduleDeadline];
     [self syncStatusTimer];
     [self refreshStatusDisplay];
 }
@@ -252,6 +308,7 @@ static NSString *FormatCountdownMs(double ms) {
 }
 
 - (void)showMainWindow:(id)sender {
+    [self.popover close];
     [self.timerWindow makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
 }
@@ -273,6 +330,7 @@ static NSString *FormatCountdownMs(double ms) {
 }
 
 - (void)menuToggleMini:(id)sender {
+    [self.popover close];
     if (self.miniWindow) {
         [self.miniWindow close];
     } else {
@@ -383,7 +441,7 @@ static NSString *FormatCountdownMs(double ms) {
 int main(void) {
     @autoreleasepool {
         NSApplication *app = NSApplication.sharedApplication;
-        [app setActivationPolicy:NSApplicationActivationPolicyRegular];
+        [app setActivationPolicy:[MacSettings menuOnly] ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular];
         __attribute__((objc_precise_lifetime)) Palantir *delegate = [[Palantir alloc] init];
         app.delegate = delegate;
         [app run];

@@ -6,11 +6,12 @@ function snapshotHistory() {
   const state = inspectStoredHistory()
   return {
     entries: state.status === 'ok' ? state.entries : [],
+    unavailable: state.status === 'unavailable',
     corruptRaw: state.status === 'corrupt' ? state.raw : null,
   }
 }
 
-export function useHistory(dayKey?: string): { entries: SessionEntry[]; corruptRaw: string | null; profile: WizardProfile } {
+export function useHistory(dayKey?: string): { entries: SessionEntry[]; corruptRaw: string | null; unavailable: boolean; profile: WizardProfile } {
   const [state, setState] = useState(snapshotHistory)
 
   useEffect(() => {
@@ -24,5 +25,5 @@ export function useHistory(dayKey?: string): { entries: SessionEntry[]; corruptR
   }, [])
 
   const profile = useMemo(() => buildWizardProfile(state.entries, Date.now()), [state.entries, dayKey])
-  return { entries: state.entries, corruptRaw: state.corruptRaw, profile }
+  return { ...state, profile }
 }

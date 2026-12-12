@@ -4,7 +4,23 @@ export const labels = { focus: 'Focus', short: 'Short break', long: 'Long break'
 
 export const defaultTags: readonly string[] = ['Deep work', 'Writing', 'Coding', 'Reading', 'Study']
 
+export interface TimerPreset {
+  name: string
+  focus: number
+  short: number
+  long: number
+  interval: number
+}
+
+export const standardPresets: TimerPreset[] = [
+  { name: 'Classic', focus: 25, short: 5, long: 15, interval: 4 },
+  { name: 'Deep work', focus: 50, short: 10, long: 25, interval: 3 },
+  { name: 'Quick start', focus: 15, short: 3, long: 10, interval: 4 },
+]
+
 export interface Preferences {
+  presets: TimerPreset[]
+  ring: boolean
   focus: number
   short: number
   long: number
@@ -21,6 +37,7 @@ export interface Preferences {
 }
 
 export const defaults: Preferences = {
+  presets: [], ring: false,
   focus: 25, short: 5, long: 15, interval: 4,
   autoBreak: false, autoFocus: false, bell: true, notifications: false, spotify: false, rank: true, theme: 'system', artwork: 'orb',
   tags: [...defaultTags],
@@ -165,6 +182,11 @@ export function finishEarly(session: Session, now: number): EarlyFinishResult | 
   }
 }
 
+// A reset belongs to one exact local state. Sync decodes a new object for remote changes.
+export function undoDiscardIfUnchanged(current: Session, expected: Session, snapshot: Session): Session {
+  return current === expected ? snapshot : current
+}
+
 export function selectMode(session: Session, mode: Mode): Session {
   const beginCycle = mode === 'focus' && session.completed >= session.preferences.interval
   return { ...session, mode, transition: undefined, completed: beginCycle ? 0 : session.completed, clock: ready(mode, session.preferences) }
@@ -228,6 +250,13 @@ function inRange(value: unknown, min: number, max: number): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
 }
 
+export function validPreset(value: unknown): value is TimerPreset {
+  if (!value || typeof value !== 'object') return false
+  const p = value as Record<string, unknown>
+  return typeof p.name === 'string' && !!p.name.trim() && p.name.length <= 32 &&
+    modes.every(mode => inRange(p[mode], 1, 180)) && inRange(p.interval, 1, 12)
+}
+
 export function decodePreferences(raw: unknown, legacyUnversioned = false): Preferences | null {
   if (!raw || typeof raw !== 'object') return null
   const p = raw as Record<string, unknown>
@@ -245,12 +274,19 @@ export function decodePreferences(raw: unknown, legacyUnversioned = false): Pref
   if (typeof spotify !== 'boolean') return null
   const rank = p.rank === undefined ? defaults.rank : p.rank
   if (typeof rank !== 'boolean') return null
+  const ring = p.ring === undefined ? false : p.ring
+  const presets = p.presets === undefined ? [] : p.presets
+  if (typeof ring !== 'boolean' || !Array.isArray(presets) || presets.length > 16 || !presets.every(validPreset)) return null
+  const names = [...standardPresets, ...presets].map(item => item.name.trim().toLowerCase())
+  if (new Set(names).size !== names.length) return null
   let tags: string[]
   if (p.tags === undefined) tags = [...defaultTags]
   else if (!Array.isArray(p.tags)) return null
   else tags = sanitizeTags(p.tags)
 
   return {
+    ring,
+    presets: presets.map(({ name, focus, short, long, interval }) => ({ name: name.trim(), focus, short, long, interval })),
     focus: p.focus as number,
     short: p.short as number,
     long: p.long as number,

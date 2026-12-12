@@ -10,7 +10,7 @@ import { prepareBell } from './bell'
 import { localDayKey } from './history'
 import { useHistory } from './useHistory'
 import { useSession } from './useSession'
-import { configure, elapsed, formatTime, labels, modes, pauseSnapshot, selectMode, toggle, transitionMessage, type Mode, type Session } from './timer'
+import { completedDuration, configure, elapsed, formatTime, labels, modes, pauseSnapshot, selectMode, toggle, transitionMessage, undoDiscardIfUnchanged, type Mode, type Session } from './timer'
 import { formatDurationCompact } from './lore'
 
 import playIcon from '../assets/controls/play.svg?raw'
@@ -40,12 +40,13 @@ function App() {
   const [pinning, setPinning] = useState(false)
   const [pinError, setPinError] = useState('')
   const { session, now, left, historyError, sessionError, update, completeEarly } = useSession(pinned)
-  const { entries, corruptRaw, profile } = useHistory(localDayKey(now))
+  const { entries, corruptRaw, unavailable, profile } = useHistory(localDayKey(now))
   const [settings, setSettings] = useState(false)
   const [settingsKey, setSettingsKey] = useState(0)
   const [chronicle, setChronicle] = useState(false)
-  const [undoDiscard, setUndoDiscard] = useState<{ snapshot: Session; label: string } | null>(null)
+  const [undoDiscard, setUndoDiscard] = useState<{ snapshot: Session; expected: Session; label: string } | null>(null)
   const undoTimerRef = useRef<number | null>(null)
+  const [zen, setZen] = useState(false)
   const [mini, setMini] = useState(() => new URLSearchParams(location.search).get('view') === 'mini')
   const popup = useRef<Window | null>(null)
   const { mode, preferences, clock, completed } = session
@@ -106,15 +107,16 @@ function App() {
   }, [])
 
   const discardToMode = (nextMode: Mode) => {
-    let captured: { snapshot: Session; label: string } | null = null
+    let captured: { snapshot: Session; expected: Session; label: string } | null = null
     update((s, t) => {
+      const expected = selectMode(s, nextMode)
       const spent = elapsed(s, t)
       if (s.clock.status !== 'ready' && spent >= 1000) {
         const snap = pauseSnapshot(s, t)
         const durText = spent >= 60_000 ? formatDurationCompact(spent) : `${Math.round(spent / 1000)}s`
-        captured = { snapshot: snap, label: `Discarded ${durText} of ${labels[s.mode].toLowerCase()}` }
+        captured = { snapshot: snap, expected, label: `Discarded ${durText} of ${labels[s.mode].toLowerCase()}` }
       }
-      return selectMode(s, nextMode)
+      return expected
     })
     if (captured) {
       if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current)
@@ -132,7 +134,7 @@ function App() {
     if (!undoDiscard) return
     const snap = undoDiscard.snapshot
     clearUndo()
-    update(s => ({ ...snap, preferences: s.preferences }))
+    update(s => undoDiscardIfUnchanged(s, undoDiscard.expected, snap))
   }
 
   function openMini() {
@@ -239,6 +241,12 @@ function App() {
 
       if (typing || settings || chronicle || event.altKey || event.ctrlKey || event.metaKey) return
 
+      if (!mini && (event.key.toLowerCase() === 'z' || (zen && event.key === 'Escape'))) {
+        event.preventDefault()
+        if (!event.repeat) setZen(value => !value)
+        return
+      }
+      if (zen && event.code !== 'Space') return
       if (event.code === 'Space' && (!target || (target.tagName !== 'BUTTON' && target.tagName !== 'A'))) {
         event.preventDefault()
         if (event.repeat) return
@@ -267,7 +275,7 @@ function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [update, settings, chronicle, mini, showRank, session.mode])
+  }, [update, settings, chronicle, mini, showRank, session.mode, zen])
 
   const playLabel = (running ? 'Pause ' : clock.status === 'paused' ? 'Resume ' : 'Start ') + labels[mode].toLowerCase()
   const play = <IconButton icon={running ? 'pause' : 'play'} label={playLabel}
@@ -280,6 +288,20 @@ function App() {
 
   const announcement = message || labels[mode] + ' ' +
     (clock.status === 'running' ? 'in progress' : clock.status === 'paused' ? 'paused' : 'ready to start') + '.'
+  const fraction = Math.max(0, Math.min(1, left / completedDuration(session)))
+  const orb = (className: string) => (
+    <span className={'stone ' + className + (running ? mode === 'focus' ? ' focusing' : ' resting' : '')} aria-hidden="true">
+      <img src="./media/orb.webp" alt="" />
+      {session.transition && <span className="stone-flash" key={session.transition.at} />}
+      {preferences.ring && clock.status !== 'ready' && (
+        <svg viewBox="0 0 100 100" className="stone-ring" fill="none">
+          <circle cx="50" cy="50" r="48" stroke="var(--line)" />
+          <circle cx="50" cy="50" r="48" pathLength="100" stroke="var(--gold)" strokeLinecap="round"
+            strokeDasharray="100" strokeDashoffset={100 * (1 - fraction)} transform="rotate(-90 50 50)" />
+        </svg>
+      )}
+    </span>
+  )
   const tile = <section className="mini" aria-label="Mini-player">
     {typeof pictureInPicture?.requestWindow === 'function' && window.top === window &&
       <button className="mini-pin" type="button" aria-pressed={Boolean(pinned)} disabled={pinning}
@@ -287,7 +309,7 @@ function App() {
     <div className="switch-view mini-return">
       <IconButton icon="mini-player" label="Return to full timer" onClick={returnToTimer} />
     </div>
-    <img className="mini-orb" src="./media/orb.webp" alt="" />
+    {orb('mini-orb')}
     <div className={'mini-clock' + (time.length > 5 ? ' long-time' : '')}>{countdown}</div>
     <div className="mini-play">{play}</div>
     <span className="mini-mode">{pinError || notice || labels[mode]}</span>
@@ -300,10 +322,25 @@ function App() {
         {pinError || announcement}
       </div>
       <main className={mini ? 'mini-stage' : 'stage'} ref={view}>
-        {mini ? tile : <>
-          <img className={'artwork ' + preferences.artwork} src={'./media/' + preferences.artwork + '.webp'} alt="" />
+        {mini ? tile : zen ? (
+          <section className="zen-view" aria-label="Zen timer">
+            <button type="button" className="zen-exit" onClick={() => setZen(false)}>Exit Zen · Esc</button>
+            <button className="zen-stone" type="button" aria-label={playLabel} title={playLabel + ' · Space'}
+              onClick={() => { clearUndo(); update((s, t) => toggle(s, t)) }}>
+              {orb('zen-orb')}
+            </button>
+            {countdown}
+            {(sessionError || historyError) && <p role="alert">{sessionError || historyError}</p>}
+          </section>
+        ) : <>
+          {preferences.artwork === 'orb' ? orb('artwork orb') : <img className="artwork staff" src="./media/staff.webp" alt="" />}
           <div className={'timer-view' + (settings || chronicle ? ' covered' : '')}>
             <header className="masthead">
+              <button type="button" className="zen-open" title="Zen mode · Z" aria-label="Enter Zen mode" onClick={() => setZen(true)}>
+                <svg width="19" height="19" viewBox="0 0 24 24" stroke="currentColor" fill="none" strokeWidth="1.6" aria-hidden="true">
+                  <path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5" /><circle cx="12" cy="12" r="3" />
+                </svg>Zen
+              </button>
               <h1>palantir</h1>
               <div className="settings-opener">
                 <IconButton icon="settings" label="Open settings" text="Settings" onClick={() => setSettings(true)} />
@@ -368,7 +405,7 @@ function App() {
                   </button>
                 </div>
               )}
-              {undoDiscard && (
+              {undoDiscard && session === undoDiscard.expected && (
                 <p className="transition-note undo-note" role="status">
                   <span>{undoDiscard.label}</span>
                   {' · '}
@@ -399,7 +436,7 @@ function App() {
           update(s => configure(s, value))
           setSettings(false)
         }} />}
-      {chronicle && <Chronicle entries={entries} corruptRaw={corruptRaw} preferences={preferences}
+      {chronicle && <Chronicle entries={entries} corruptRaw={corruptRaw} unavailable={unavailable} preferences={preferences}
         onRestorePreferences={restored => {
           update(s => configure(s, restored))
           setSettingsKey(k => k + 1)
